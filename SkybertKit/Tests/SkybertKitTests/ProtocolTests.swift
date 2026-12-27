@@ -80,9 +80,20 @@ import Testing
         }
     }
 
+    @Test func unknownCodecsAreRefused() {
+        var bytes = VideoFrame(
+            codec: .hevc, isKeyframe: false, display: 1, epoch: 1, sequence: 1, captureTime: 1,
+            parameterSets: [], data: Data([1])
+        ).encoded()
+        bytes[0] = 3
+        #expect(throws: VideoFrame.ParseError.self) { try VideoFrame(decoding: bytes) }
+    }
+
     @Test func settingsAreClamped() {
         let wild = VideoSettings(maxFPS: 100_000, maxBitrate: -5).clamped
         #expect(wild.maxFPS == 120 && wild.maxBitrate == 500_000)
+        let opposite = VideoSettings(maxFPS: 0, maxBitrate: .max, retina: false).clamped
+        #expect(opposite == VideoSettings(maxFPS: 5, maxBitrate: 100_000_000, retina: false))
     }
 }
 
@@ -100,6 +111,15 @@ import Testing
         for ascii in UInt8(32)...126 {
             #expect(KeyMap.usage(typing: Character(UnicodeScalar(ascii))) != nil, "\(ascii)")
         }
+    }
+
+    @Test func modifiersOnBothSidesAreRecognised() {
+        for modifier in KeyMap.Modifier.allCases {
+            let left = KeyMap.usage(for: modifier)
+            #expect(KeyMap.modifier(for: left) == modifier && KeyMap.modifier(for: left + 4) == modifier)
+            #expect(KeyMap.virtualKey(for: left) != nil && KeyMap.virtualKey(for: left + 4) != nil)
+        }
+        #expect(KeyMap.modifier(for: 0x04) == nil && KeyMap.modifier(for: KeyMap.capsLock) == nil)
     }
 
     @Test func releasesEverythingModifiersLast() {
@@ -131,6 +151,13 @@ import Testing
         let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
         #expect(mode?.intValue == 0o600)
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["config.json"])
+    }
+
+    @Test func aDamagedFileIsAnErrorRatherThanAnEmptyConfig() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("{\"name\":".utf8).write(to: url)
+        #expect(throws: DecodingError.self) { try HostConfig.load(from: url) }
     }
 
     @Test func suggestsValidNames() {
@@ -172,6 +199,38 @@ import Testing
         #expect(v.zoom == 1 && v.originX == 0 && v.originY == 250)
     }
 
+    @Test func panningStopsAtTheEdges() {
+        var v = viewport()
+        v.pan(dx: 100, dy: 100)
+        #expect(v.originX == 0 && v.originY == 250)  // everything is visible already
+        v.pinch(by: 4, x: 500, y: 500)
+        v.pan(dx: 1e6, dy: 1e6)
+        #expect(v.originX == 0 && v.originY == 0)
+        v.pan(dx: -1e6, dy: -1e6)
+        #expect(v.originX == 1000 - 2000 * v.scale && v.originY == 1000 - 1000 * v.scale)
+    }
+
+    @Test func aSmallerViewKeepsThePointerVisible() {
+        var v = viewport()
+        v.pinch(by: 4, x: 500, y: 500)
+        v.setPointer(x: 1900, y: 900)
+        v.setView(width: 1000, height: 400)  // the keyboard came up
+        let p = v.viewPoint(x: v.pointerX, y: v.pointerY)
+        #expect(v.pointerX == 1900 && v.pointerY == 900)
+        #expect((0...1000).contains(p.x) && (0...400).contains(p.y))
+    }
+
+    @Test func anotherDisplayResetsTheZoomAndEmptySizesAreIgnored() {
+        var v = viewport()
+        v.pinch(by: 4, x: 0, y: 0)
+        let before = v
+        v.setView(width: 0, height: 500)
+        v.setRemote(width: 500, height: 0)
+        #expect(v == before)
+        v.setRemote(width: 1000, height: 1000)
+        #expect(v.zoom == 1 && v.pointerX == 500 && v.pointerY == 500 && v.originX == 0 && v.originY == 0)
+    }
+
     @Test func zoomedPictureFollowsThePointer() {
         var v = viewport()
         v.pinch(by: 4, x: 500, y: 500)
@@ -183,6 +242,17 @@ import Testing
 }
 
 @Suite struct ClockTests {
+    @Test func forgetsOldPingsAndIgnoresImpossibleOnes() throws {
+        var clock = ClockSync()
+        clock.pong(sent: 2, hostTime: 0, received: 1)
+        #expect(clock.offset == nil && clock.roundTrip == nil)
+        clock.pong(sent: 0, hostTime: 50, received: 0)  // the quickest, but the clocks drift
+        for i in 1...19 { clock.pong(sent: Double(i), hostTime: Double(i) + 100.5, received: Double(i) + 1) }
+        #expect(clock.offset == 50)
+        clock.pong(sent: 20, hostTime: 120.5, received: 21)
+        #expect(clock.offset == 100 && clock.roundTrip == 1)
+    }
+
     @Test func trustsTheQuickestPing() throws {
         var clock = ClockSync()
         #expect(clock.delay(from: 0, to: 0) == nil)
