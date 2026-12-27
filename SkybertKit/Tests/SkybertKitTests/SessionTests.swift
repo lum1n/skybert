@@ -104,6 +104,28 @@ extension ClientHello {
         session.close()
     }
 
+    @Test func aMessageTooLargeToSendDoesNotEndTheSession() async throws {
+        let mac = FakeMac(name: "desk", kind: .user(name: "vegard"))
+        let session = connect(to: HostServer(backend: mac))
+        let watcher = Watcher(session)
+        try await session.start()
+        session.send(.clipboard(String(repeating: "x", count: FrameStream.controlLimit)))
+        session.send(.clipboard("hei"))
+        try await eventually { mac.clipboard.withLock { $0 } == "hei" }
+        #expect(watcher.ended == nil)
+        session.close()
+    }
+
+    @Test func hostSkipsMessagesTooLargeToSend() async throws {
+        let (client, host) = MemoryStream.pair()
+        let outbox = Outbox(FrameStream(host, limit: FrameStream.controlLimit))
+        // Control characters take six bytes each in JSON.
+        outbox.send(.clipboard(String(repeating: "\u{1}", count: 1 << 20)))
+        outbox.send(.clipboard("hei"))
+        let frame = try #require(try await FrameStream(client, limit: FrameStream.controlLimit).next())
+        #expect(try Wire.decode(HostMessage.self, from: frame) == .clipboard("hei"))
+    }
+
     @Test func notesASilentHost() async throws {
         let session = ClientSession(hello: .test) { _ in MemoryStream.pair().0 }
         let watcher = Watcher(session)
@@ -193,6 +215,8 @@ extension ClientHello {
         try await session.start()
         try await Task.sleep(for: .milliseconds(200))
         #expect(watcher.welcomes.isEmpty && watcher.ended == nil)
+        // Told so, or the client would take the silence for a lost connection.
+        #expect(watcher.messages == [.state(.switching)])
         let mac = FakeMac(name: "login", kind: .loginWindow)
         let task = Task { try await AgentLink(path: daemon.path, kind: .loginWindow, backend: mac) { Permissions(screenRecording: false, accessibility: false) }.run() }
         try await eventually { watcher.frames.count > 3 }

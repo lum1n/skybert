@@ -359,7 +359,8 @@ final class Outbox: Sendable {
             }
             return state.queue.removeFirst()
         }) {
-            guard let data = try? Wire.encode(message) else { continue }
+            // The client drops the connection over a larger message, such as a huge clipboard.
+            guard let data = try? Wire.encode(message), data.count <= FrameStream.controlLimit else { continue }
             do { try await stream.write(data) } catch { return stop() }
         }
     }

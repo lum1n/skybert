@@ -133,7 +133,10 @@ final class RemoteSession: Identifiable {
             // The Mac may have moved to another session, which only knows the first hello.
             session?.send(.video(settings))
             sendPointer()
-        case .displays(let displays, let active): use(displays, active: active)
+        case .displays(let displays, let active):
+            use(displays, active: active)
+            // The Mac's pointer is still where it was; a click must land where ours is drawn.
+            sendPointer()
         case .cursorShape(let shape):
             cursor = UIImage(data: shape.png).map { ($0, shape) }
         case .cursor(let x, let y):
