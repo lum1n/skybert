@@ -1,0 +1,171 @@
+import Foundation
+import SkybertDaemon
+import SkybertKit
+import Testing
+import Wired
+import WiredBridge
+
+/// The daemon, an agent with a fake screen, and clients, over a real wired network on this machine.
+@Suite(.serialized) struct EndToEndTests {
+    final class Screen: HostBackend {
+        let typed = Locked<[InputEvent]>([])
+        func state() async -> SessionState { .loginWindow }
+        func displays() async throws -> [DisplayInfo] {
+            [DisplayInfo(id: 1, name: "Fake", width: 800, height: 600, scale: 1)]
+        }
+        func input(_ event: InputEvent, display: UInt32) { typed.withLock { $0.append(event) } }
+        func setClipboard(_ text: String) {}
+        func events() -> AsyncStream<HostEvent> { AsyncStream { _ in } }
+        func makeVideo(display: DisplayInfo, codec: VideoCodec, settings: VideoSettings, pump: VideoPump)
+            async throws -> any VideoSource { Source(pump: pump) }
+    }
+
+    /// 60 frames a second of 20 kB, about 10 Mbit/s.
+    final class Source: VideoSource {
+        let pump: VideoPump
+        let task = Locked<Task<Void, Never>?>(nil)
+        init(pump: VideoPump) { self.pump = pump }
+        func start() async throws {
+            task.withLock { $0 = Task { [pump] in
+                while !Task.isCancelled {
+                    if let admission = pump.admit() {
+                        pump.finish(admission, captureTime: MonotonicClock.now, EncodedPicture(
+                            isKeyframe: admission.keyframe, parameterSets: [], data: Data(count: 20_000)))
+                    }
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            } }
+        }
+        func windowOpened() {}
+        func refresh() {}
+        func stop() async { task.withLock { $0 }?.cancel() }
+    }
+
+    final class Seen: Sendable {
+        let frames = Locked(0)
+        let delays = Locked<[Double]>([])
+        let ended = Locked(false)
+        init(_ session: ClientSession) {
+            Task { [frames, delays, ended] in
+                for await event in session.events {
+                    switch event {
+                    case .frame(let frame):
+                        let delay = session.displayed(frame)
+                        frames.withLock { $0 += 1 }
+                        if let delay { delays.withLock { $0.append(delay) } }
+                    case .ended: ended.withLock { $0 = true }
+                    case .message: break
+                    }
+                }
+            }
+        }
+    }
+
+    struct TimedOut: Error { let what: String }
+
+    func eventually(_ what: String, _ seconds: Double = 15, _ condition: () async throws -> Bool) async throws {
+        let deadline = MonotonicClock.now + seconds
+        while !(try await condition()) {
+            guard MonotonicClock.now < deadline else { throw TimedOut(what: what) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    func session(_ node: WiredNode) -> (ClientSession, Seen) {
+        let session = ClientSession(hello: ClientHello(screenWidth: 1, screenHeight: 1)) {
+            try await node.open($0, on: "mac")
+        }
+        return (session, Seen(session))
+    }
+
+    @Test(.timeLimit(.minutes(2))) func approvedDevicesConnectAndOthersDoNot() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("skybert-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let vps = try await anchor(options: AnchorOptions(
+            name: "vps", bindHost: "127.0.0.1", port: 0, qadPort: 0, publicHost: "127.0.0.1", ephemeral: true))
+        let ipad = try await join(options: JoinOptions(name: "ipad", invite: vps.invite(), ephemeral: true))
+
+        // This user stands in for root at the login window.
+        let socket = directory.appendingPathComponent("s").path
+        let access = AgentRegistry.Access { _ in true }
+        var core = try DaemonCore(directory: directory, access: access) { print("daemon: \($0)") }
+        var listener = try UnixListener(path: socket, mode: 0o600) { [core] stream in
+            Task { await core.serve(stream, user: 0) }
+        }
+        let screen = Screen()
+        let agent = Task {
+            while !Task.isCancelled {
+                try? await AgentLink(path: socket, kind: .loginWindow, backend: screen) {
+                    Permissions(screenRecording: true, accessibility: true)
+                }.run()
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        let admin = AdminClient(path: socket)
+        func status() async throws -> HostStatus {
+            guard case .status(let status) = try await admin.request(.status) else { throw TimedOut(what: "status") }
+            return status
+        }
+
+        guard case .failed = try await admin.request(.join(name: "Not Valid", invite: "wired1x")) else {
+            Issue.record("accepted an invalid name")
+            return
+        }
+        _ = try await admin.request(.join(name: "mac", invite: " \(vps.invite())\n"))
+        try await eventually("the Mac joins") { try await status().network == .joined }
+        try await eventually("the agent registers") { try await status().session == .loginWindow }
+        #expect(try await status().members == [
+            NetworkMember(name: "ipad", isAnchor: false), NetworkMember(name: "vps", isAnchor: true),
+        ])
+
+        // Nobody is allowed until the user says so.
+        await #expect(throws: (any Error).self) { try await ipad.open(.control, on: "mac") }
+
+        _ = try await admin.request(.setAllowed(["ipad"]))
+        await #expect(throws: (any Error).self) { try await vps.open(.control, on: "mac") }
+        let (first, seen) = session(ipad)
+        try await first.start()
+        try await eventually("video arrives") { seen.frames.withLock { $0 } > 120 }
+        let delays = seen.delays.withLock { $0.sorted() }
+        print("capture to ack-send over wired: median \(delays[delays.count / 2] * 1000) ms, worst \(delays.last! * 1000) ms")
+        #expect(delays[delays.count / 2] < 0.05)
+        #expect(ipad.path(node: "mac") == .direct)
+        first.send(.input(.text("hunter2")))
+        try await eventually("input arrives") { screen.typed.withLock { $0 } == [.text("hunter2")] }
+        #expect(try await status().connected == ["ipad"])
+
+        // Taking the approval back ends the session and keeps the device out.
+        _ = try await admin.request(.setAllowed([]))
+        try await eventually("the session drops") { seen.ended.withLock { $0 } }
+        await #expect(throws: (any Error).self) { try await ipad.open(.control, on: "mac") }
+        _ = try await admin.request(.setAllowed(["ipad"]))
+
+        // A restarted daemon joins by itself and keeps its identity.
+        let id = vps.members().first { $0.name == "mac" }?.id
+        listener.close()
+        await core.stop()
+        core = try DaemonCore(directory: directory, access: access) { print("daemon: \($0)") }
+        listener = try UnixListener(path: socket, mode: 0o600) { [core] stream in
+            Task { await core.serve(stream, user: 0) }
+        }
+        await core.start()
+        try await eventually("the Mac joins again") { try await status().network == .joined }
+        #expect(vps.members().first { $0.name == "mac" }?.id == id)
+        let (second, seenAgain) = session(ipad)
+        try await eventually("the client reconnects") { (try? await second.start()) != nil }
+        try await eventually("video arrives again") { seenAgain.frames.withLock { $0 } > 30 }
+
+        // Revoking the device on the anchor cuts a live session.
+        _ = try vps.revoke(name: "ipad")
+        try await eventually("the revoked device drops") { seenAgain.ended.withLock { $0 } }
+        await #expect(throws: (any Error).self) { try await ipad.open(.control, on: "mac") }
+
+        agent.cancel()
+        listener.close()
+        await core.stop()
+        await ipad.close()
+        await vps.close()
+    }
+}

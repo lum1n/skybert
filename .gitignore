@@ -1,0 +1,23 @@
+# Xcode
+build/
+DerivedData/
+xcuserdata/
+*.dSYM
+Skybert.xcodeproj/
+
+# Local signing (Config/Skybert.xcconfig)
+Config/Local.xcconfig
+
+# Swift packages
+.build/
+.swiftpm/
+Package.resolved
+
+# wired (scripts/build-wired.sh)
+.build-wired/
+Wired/WiredFFI.xcframework/
+Wired/lib/
+Wired/Sources/
+
+.DS_Store
+*~

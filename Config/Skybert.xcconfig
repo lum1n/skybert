@@ -1,0 +1,8 @@
+// Signing team and bundle prefix. Set your own in Config/Local.xcconfig (gitignored):
+//
+//   SKYBERT_TEAM = ABCDE12345
+//   SKYBERT_BUNDLE_PREFIX = com.example.skybert
+SKYBERT_TEAM =
+SKYBERT_BUNDLE_PREFIX = dev.skybert
+
+#include? "Local.xcconfig"
