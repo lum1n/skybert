@@ -63,6 +63,87 @@ extension ClientHello {
         session.close()
     }
 
+    @Test func unpluggingTheDisplayMovesToAnother() async throws {
+        let mac = FakeMac(name: "desk", kind: .loginWindow)
+        let session = connect(to: HostServer(backend: mac))
+        let watcher = Watcher(session)
+        try await session.start()
+        session.send(.selectDisplay(2))
+        try await eventually { watcher.frames.last?.display == 2 }
+        mac.plugged.withLock { $0 = [mac.display] }
+        mac.emit(.displaysChanged)
+        try await eventually { watcher.frames.last?.display == 1 }
+        #expect(watcher.messages.contains(.displays([mac.display], active: 1)))
+        session.close()
+    }
+
+    @Test func hostEventsReachTheClientExceptOtherDisplaysCursors() async throws {
+        let mac = FakeMac(name: "desk", kind: .loginWindow)
+        let session = connect(to: HostServer(backend: mac))
+        let watcher = Watcher(session)
+        try await session.start()
+        try await eventually { watcher.messages.contains(.cursor(x: 10, y: 20)) }
+        mac.emit(.cursor(display: 2, x: 1, y: 1))
+        mac.emit(.clipboard("copied"))
+        mac.emit(.problem("careful"))
+        try await eventually { watcher.messages.contains(.problem("careful")) }
+        #expect(watcher.messages.contains(.clipboard("copied")))
+        #expect(!watcher.messages.contains(.cursor(x: 1, y: 1)))
+        session.close()
+    }
+
+    @Test func newSettingsRestartVideoOnlyWhenTheyDiffer() async throws {
+        let mac = FakeMac(name: "desk", kind: .loginWindow)
+        let session = connect(to: HostServer(backend: mac))
+        let watcher = Watcher(session)
+        try await session.start()
+        try await eventually { !watcher.frames.isEmpty }
+        let epoch = try #require(watcher.frames.first).epoch
+        session.send(.video(VideoSettings()))  // what it has already
+        session.send(.clipboard("handled"))
+        try await eventually { mac.clipboard.withLock { $0 } == "handled" }
+        session.send(.video(VideoSettings(maxFPS: 1000, maxBitrate: 1)))
+        try await eventually { watcher.frames.last.map { $0.epoch != epoch } == true }
+        #expect(mac.videoSettings.withLock { $0 } == [VideoSettings(), VideoSettings(maxFPS: 120, maxBitrate: 500_000)])
+        let first = try #require(watcher.frames.first { $0.epoch != epoch })
+        #expect(first.isKeyframe && first.sequence == 0)
+        session.close()
+    }
+
+    @Test func aClientThatCannotDecodeGetsAKeyframe() async throws {
+        let session = connect(to: HostServer(backend: FakeMac(name: "desk", kind: .loginWindow)))
+        let watcher = Watcher(session)
+        try await session.start()
+        try await eventually { watcher.frames.count > 3 }
+        session.send(.needsKeyframe)
+        try await eventually { watcher.frames.dropFirst().contains { $0.isKeyframe } }
+        #expect(Set(watcher.frames.map(\.epoch)).count == 1)
+        session.close()
+    }
+
+    @Test func acksFromAnEarlierStreamDoNotCount() {
+        let pump = VideoPump(
+            display: 1, codec: .hevc, settings: VideoSettings(), stream: FrameStream(MemoryStream.pair().0, limit: 100))
+        #expect(pump.admit() != nil && pump.admit() != nil)
+        pump.displayed(epoch: pump.epoch &+ 1, sequence: 1)
+        #expect(pump.admit() == nil)
+        pump.displayed(epoch: pump.epoch, sequence: 1)
+        #expect(pump.admit() != nil)
+        pump.stop()
+    }
+
+    @Test func aSlowStreamGetsOnlyTheLatestCursor() async throws {
+        let stream = GatedStream()
+        let outbox = Outbox(FrameStream(stream, limit: 1 << 20))
+        outbox.send(.clipboard("a"))
+        for x in 1...3 { outbox.send(.cursor(x: Double(x), y: 0)) }
+        outbox.send(.clipboard("b"))
+        outbox.send(.cursor(x: 4, y: 0))
+        stream.open()
+        try await eventually { stream.messages.count >= 4 }
+        #expect(stream.messages == [.clipboard("a"), .cursor(x: 3, y: 0), .clipboard("b"), .cursor(x: 4, y: 0)])
+    }
+
     @Test func fallsBackToH264AndReportsWhenNothingWorks() async throws {
         let old = connect(to: HostServer(backend: FakeMac(name: "old", kind: .loginWindow, codecs: [.h264])))
         let none = connect(to: HostServer(backend: FakeMac(name: "none", kind: .loginWindow, codecs: [])))
@@ -79,14 +160,15 @@ extension ClientHello {
         none.close()
     }
 
-    @Test func refusesAnotherProtocolVersion() async throws {
+    @Test(arguments: [(0, "the app on this device"), (SkybertProtocol.version + 1, "Skybert on the Mac")])
+    func refusesAnotherProtocolVersion(version: Int, outdated: String) async throws {
         var hello = ClientHello.test
-        hello.version = 0
+        hello.version = version
         let session = connect(to: HostServer(backend: FakeMac(name: "x", kind: .loginWindow)), hello: hello)
         let watcher = Watcher(session)
         try await session.start()
         try await eventually { watcher.ended != nil }
-        #expect(watcher.ended == .some("Update the app on this device to connect."))
+        #expect(watcher.ended == .some("Update \(outdated) to connect."))
     }
 
     @Test func anotherDeviceCannotTakeTheVideoOfASession() async throws {
@@ -101,6 +183,44 @@ extension ClientHello {
         let frames = FrameStream(thief, limit: 1 << 20)
         try await frames.write(Wire.encode(VideoHello(session: hello.session)))
         #expect(try await frames.next() == nil)
+        session.close()
+    }
+
+    @Test func skipsMessagesItDoesNotKnow() async throws {
+        let (client, host) = MemoryStream.pair()
+        let session = ClientSession(hello: .test) { $0 == .control ? client : MemoryStream.pair().0 }
+        let watcher = Watcher(session)
+        try await session.start()
+        let frames = FrameStream(host, limit: 1 << 20)
+        try await frames.write(Data(#"{"fromTheFuture":{}}"#.utf8))
+        try await frames.write(Wire.encode(HostMessage.clipboard("still here")))
+        try await eventually { watcher.messages == [.clipboard("still here")] }
+        #expect(watcher.ended == nil)
+        session.close()
+    }
+
+    @Test func aFailedDialClosesWhatWasOpen() async throws {
+        let (client, host) = MemoryStream.pair()
+        let session = ClientSession(hello: .test) { service in
+            guard service == .control else { throw TimedOut() }
+            return client
+        }
+        let watcher = Watcher(session)
+        await #expect(throws: TimedOut.self) { try await session.start() }
+        let frames = FrameStream(host, limit: 1 << 20)
+        #expect(try await frames.next() != nil)  // the hello
+        #expect(try await frames.next() == nil)
+        try await eventually { watcher.ended != nil }
+    }
+
+    @Test func silenceBetweenLoginSessionsIsNotALostConnection() async throws {
+        let (client, host) = MemoryStream.pair()
+        let session = ClientSession(hello: .test) { $0 == .control ? client : MemoryStream.pair().0 }
+        let watcher = Watcher(session)
+        try await session.start()
+        try await FrameStream(host, limit: 1 << 20).write(Wire.encode(HostMessage.state(.switching)))
+        try await Task.sleep(for: .seconds(ClientSession.silence + 1.5))
+        #expect(watcher.messages == [.state(.switching)] && watcher.ended == nil)
         session.close()
     }
 

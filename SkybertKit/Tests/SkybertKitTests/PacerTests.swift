@@ -109,6 +109,48 @@ private func run(_ pacer: inout FramePacer, _ link: inout Link, from: Double, se
         #expect(pacer.admit(now: 0.02)?.keyframe == false)
     }
 
+    @Test func onlyADroppedKeyframeIsOwed() throws {
+        var pacer = FramePacer(maxBitrate: 10_000_000)
+        #expect(pacer.admit(now: 0)?.keyframe == true)
+        let admitted = pacer.admit(now: 0.01)
+        pacer.dropped(try #require(admitted))
+        #expect(pacer.framesInFlight == 1)
+        #expect(pacer.admit(now: 0.02)?.keyframe == false)
+    }
+
+    @Test func aRequestedKeyframeIsSentOnce() {
+        var pacer = FramePacer(maxBitrate: 10_000_000)
+        _ = pacer.admit(now: 0)
+        pacer.displayed(0, now: 0.01)
+        pacer.requestKeyframe()
+        #expect(pacer.admit(now: 0.02)?.keyframe == true)
+        #expect(pacer.admit(now: 0.03)?.keyframe == false)
+    }
+
+    @Test func anAckCoversEarlierFramesAndRepeatsAreIgnored() {
+        var pacer = FramePacer(maxBitrate: 10_000_000)
+        for sequence in 0..<3 as Range<UInt32> {
+            _ = pacer.admit(now: Double(sequence) / 100)
+            pacer.written(sequence, bytes: 10)
+        }
+        pacer.displayed(1, now: 0.03)
+        #expect(pacer.framesInFlight == 1)
+        pacer.displayed(0, now: 0.04)
+        pacer.displayed(1, now: 0.04)
+        pacer.displayed(99, now: 0.04)
+        #expect(pacer.framesInFlight == 1)
+    }
+
+    @Test func aLowerMaximumAppliesAtOnce() {
+        var pacer = FramePacer(maxBitrate: 25_000_000)
+        pacer.setMaxBitrate(2_000_000)
+        #expect(pacer.bitrate == 2_000_000 && pacer.admit(now: 0)?.bitrate == 2_000_000)
+        pacer.setMaxBitrate(1)
+        #expect(pacer.bitrate == 500_000 && pacer.maxBitrate == 500_000)
+        pacer.setMaxBitrate(25_000_000)
+        #expect(pacer.bitrate == 500_000)  // climbs back only as acks allow
+    }
+
     @Test func anIdleScreenDoesNotRaiseTheBitrate() {
         var pacer = FramePacer(maxBitrate: 50_000_000)
         let start = pacer.bitrate

@@ -58,6 +58,23 @@ final class MemoryStream: ByteStream, @unchecked Sendable {
     }
 }
 
+/// Holds every write until `open()`, as a stream with no room does, then keeps the host messages written.
+final class GatedStream: ByteStream, Sendable {
+    private let gate = AsyncStream.makeStream(of: Void.self)
+    private let written = Locked<[HostMessage]>([])
+
+    var messages: [HostMessage] { written.withLock { $0 } }
+
+    func open() { gate.continuation.finish() }
+    func read(max: Int) async throws -> Data? { nil }
+    func write(_ data: Data) async throws {
+        for await _ in gate.stream {}
+        let message = try Wire.decode(HostMessage.self, from: data.dropFirst(4))
+        written.withLock { $0.append(message) }
+    }
+    func close() {}
+}
+
 /// A Mac whose screen is a counter: every 5 ms a new "picture", encoded as its number.
 final class FakeMac: HostBackend, Sendable {
     let name: String
@@ -68,25 +85,36 @@ final class FakeMac: HostBackend, Sendable {
     let second = DisplayInfo(id: 2, name: "External", width: 1920, height: 1080, scale: 1)
 
     let codecs: [VideoCodec]
+    /// What is plugged in; tests change it and then `emit(.displaysChanged)`.
+    let plugged: Locked<[DisplayInfo]>
+    /// The settings of every video source made, in order.
+    let videoSettings = Locked<[VideoSettings]>([])
+    private let listeners = Locked<[AsyncStream<HostEvent>.Continuation]>([])
 
     init(name: String, kind: SessionState, codecs: [VideoCodec] = [.hevc, .h264]) {
         self.codecs = codecs
+        plugged = Locked([display, second])
         self.name = name
         self.kind = kind
     }
 
     func state() async -> SessionState { kind }
-    func displays() async throws -> [DisplayInfo] { [display, second] }
+    func displays() async throws -> [DisplayInfo] { plugged.withLock { $0 } }
     func input(_ event: InputEvent, display: UInt32) { inputs.withLock { $0.append(event) } }
     func setClipboard(_ text: String) { clipboard.withLock { $0 = text } }
     func events() -> AsyncStream<HostEvent> {
-        AsyncStream { $0.yield(.cursor(display: 1, x: 10, y: 20)) }
+        AsyncStream { continuation in
+            continuation.yield(.cursor(display: 1, x: 10, y: 20))
+            listeners.withLock { $0.append(continuation) }
+        }
     }
+    func emit(_ event: HostEvent) { listeners.withLock { $0 }.forEach { $0.yield(event) } }
 
     func makeVideo(display: DisplayInfo, codec: VideoCodec, settings: VideoSettings, pump: VideoPump)
         async throws -> any VideoSource
     {
         guard codecs.contains(codec) else { throw TimedOut() }
+        videoSettings.withLock { $0.append(settings) }
         return Source(pump: pump, text: name)
     }
 
