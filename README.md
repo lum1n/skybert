@@ -19,6 +19,8 @@ Put your team in `Config/Local.xcconfig` (see `Config/Skybert.xcconfig`). Scheme
 
 `swift test --package-path SkybertMedia` checks encoding and decoding on a Mac.
 
+`scripts/release-mac.sh` builds, signs and notarizes the Mac app as `build/Skybert.pkg`, which also installs the service. It needs `INSTALLER_IDENTITY` (a Developer ID Installer certificate) and `NOTARY_PROFILE` (saved with `xcrun notarytool store-credentials`).
+
 On Linux, `scripts/build-wired.sh` and `scripts/check.sh` compile every target against xtool's Darwin SDK and run the tests that don't need a Mac. Set `SWIFT_SDKS_PATH` if the SDK isn't in `~/.config/swiftpm/swift-sdks`.
 
 ## Set up
@@ -26,6 +28,30 @@ On Linux, `scripts/build-wired.sh` and `scripts/check.sh` compile every target a
 1. Mac: open SkybertHost, install the service, and join with an invite from the anchor. Allow Screen Recording and Accessibility.
 2. iPhone or iPad: scan the code from "Show Invite Code…" on the Mac, or paste the invite.
 3. Mac: turn the device on under Devices. Until then it can't connect.
+
+Only an administrator of the Mac can change these settings. After updating SkybertHost, choose "Update…" to replace the installed service. "Uninstall…" keeps the network identity and settings, so installing again carries on.
+
+## Use
+
+Touch works like a trackpad:
+
+| Gesture | Does |
+|---|---|
+| Drag | Move the pointer |
+| Tap, double-tap | Click, double-click |
+| Tap, then touch again and move | Drag with the button held |
+| Two-finger tap | Right-click |
+| Two-finger drag | Scroll |
+| Pinch | Zoom the picture |
+| Three-finger drag | Move the zoomed picture |
+
+A hardware keyboard and mouse work too. The menu in the top right corner has:
+
+- The on-screen keyboard, with a bar for modifiers, Escape, Tab and the arrow keys. A modifier stays down until the next key.
+- "Send Clipboard", which copies this device's text to the Mac. Text copied on the Mac while you are connected arrives by itself, unless a password manager marked it as secret. The login window has no clipboard.
+- The display to show, if the Mac has more than one.
+- Quality: Retina, frame rate and a bandwidth limit.
+- Statistics: frame rate, bandwidth, delay, and whether the connection is direct or relayed.
 
 ## Does the login window work on this macOS?
 
