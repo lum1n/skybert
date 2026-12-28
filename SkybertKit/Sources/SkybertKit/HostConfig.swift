@@ -18,19 +18,10 @@ public struct HostConfig: Codable, Sendable, Equatable {
         return try JSONDecoder().decode(HostConfig.self, from: Data(contentsOf: url))
     }
 
-    /// Replaces the file in one step; only the owner can read it at any point.
     public func save(to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(self)
-        let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString)")
-        guard FileManager.default.createFile(
-            atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600])
-        else { throw CocoaError(.fileWriteUnknown) }
-        guard rename(temporary.path, url.path) == 0 else {
-            try? FileManager.default.removeItem(at: temporary)
-            throw CocoaError(.fileWriteUnknown)
-        }
+        try PrivateFile.write(encoder.encode(self), to: url)
     }
 }
 

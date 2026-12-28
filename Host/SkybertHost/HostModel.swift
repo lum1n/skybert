@@ -3,7 +3,9 @@ import Observation
 import SkybertKit
 import SkybertViewer
 
-/// Talks to skybertd, which does the work whether or not this app runs.
+/// This Mac in the network. The app joins by itself to view other computers. Sharing this Mac takes
+/// the service, skybertd, which runs without the app; once installed it takes the app's place in
+/// the network, and the app views through it.
 @MainActor @Observable
 final class HostModel {
     private(set) var status: HostStatus?
@@ -18,26 +20,42 @@ final class HostModel {
     /// The invite being shown as a code.
     var shownInvite: String?
     private let client = AdminClient()
+    /// The app's own place in the network, configured only while the service doesn't have it.
+    private let network = Network()
+    private var isHandingOver = false
+    /// The service didn't take over; not to be asked every two seconds.
+    private var handOverFailed = false
+    private var lastResume = -Double.infinity
 
     init() {
         Task {
             while true {
                 await refresh()
+                await tendNetwork()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
     }
 
     /// Everything else in the network. It doesn't say which of them share their screen.
-    var computers: [NetworkMember] { status?.members.filter { !$0.isAnchor } ?? [] }
+    var computers: [NetworkMember] {
+        network.isConfigured ? network.computers : status?.members.filter { !$0.isAnchor } ?? []
+    }
+
+    var networkState: HostStatus.Network {
+        guard network.isConfigured else { return status?.network ?? .notConfigured }
+        return switch network.state {
+        case .idle, .joining: .joining
+        case .joined: .joined
+        case .failed(let why): .failed(why)
+        }
+    }
 
     var summary: String {
-        guard isInstalled else { return "Not installed" }
-        guard let status else { return "The service isn't running" }
-        return switch status.network {
+        switch networkState {
         case .notConfigured: "Not in a network"
         case .joining: "Joining…"
-        case .joined: "Ready as \(status.name ?? "")"
+        case .joined: "Ready as \(deviceName)"
         case .failed(let why): "Can't join: \(why)"
         }
     }
@@ -52,20 +70,54 @@ final class HostModel {
         status = new
     }
 
-    func join(name: String, invite: String) { run { try await self.send(.join(name: name, invite: invite)) } }
+    /// Keeps the app in the network, or gives its place to the service when that is there.
+    private func tendNetwork() async {
+        guard network.isConfigured, !isHandingOver else { return }
+        if status != nil, !needsUpdate, !handOverFailed { return await handOver() }
+        network.refresh()
+        // Without a network connection joining fails, and nothing says when it's back.
+        if network.state != .joined, network.state != .joining, MonotonicClock.now - lastResume > 15 {
+            lastResume = MonotonicClock.now
+            network.resume()
+        }
+    }
 
-    /// Everything between a fresh Mac and a code to scan: the service, a server, and joining its network.
+    private func handOver() async {
+        isHandingOver = true
+        defer { isHandingOver = false }
+        guard let identity = await network.release() else { return }
+        do {
+            let request = AdminRequest.join(name: identity.name, invite: identity.invite, key: identity.key)
+            guard case .status(let new) = try await client.request(request) else {
+                throw DialError("The service couldn't take over this Mac's place in the network.")
+            }
+            status = new
+            await network.forget()
+            network.removeKey(for: identity.name)
+        } catch {
+            handOverFailed = true
+            problem = error.localizedDescription
+            network.resume()
+        }
+    }
+
+    func join(name: String, invite: String) { run { try await self.enter(name: name, invite: invite) } }
+
+    private func enter(name: String, invite: String) async throws {
+        guard status != nil else { return try await network.configure(name: name, invite: invite) }
+        try await send(.join(name: name, invite: invite, key: network.savedKey(for: name)))
+        guard problem == nil else { return }
+        network.removeKey(for: name)
+        try await wait(seconds: 60, "This Mac hasn't joined yet. It keeps trying.") {
+            if case .failed(let why)? = self.status?.network { throw ServerSetupError("Can't join: \(why)") }
+            return self.status?.network == .joined
+        }
+    }
+
+    /// Everything between a fresh Mac and a code to scan: a server, and joining its network.
     func setUp(name: String) {
         needsKey = false
         run {
-            if self.status == nil {
-                self.progress = "Installing the service…"
-                if !self.isInstalled || self.needsUpdate { try await Installer.run("install.sh") }
-                await self.refresh()
-                // The user cancelled.
-                guard self.isInstalled else { return }
-                try await self.wait(seconds: 20, "The service didn't start.") { self.status != nil }
-            }
             self.progress = "Looking for your exe.dev account…"
             if let runner = await ExeSSHRunner.ifSignedIn() {
                 try await self.setUp(name: name, runner: runner)
@@ -116,12 +168,8 @@ final class HostModel {
             }
         }
         progress = "Joining your network…"
-        try await send(.join(name: name, invite: invite))
+        try await enter(name: name, invite: invite)
         guard problem == nil else { return }
-        try await wait(seconds: 60, "The server is ready, but this Mac hasn't joined yet. It keeps trying.") {
-            if case .failed(let why)? = self.status?.network { throw ServerSetupError("Can't join: \(why)") }
-            return self.status?.network == .joined
-        }
         shownInvite = await self.invite()
     }
 
@@ -134,7 +182,12 @@ final class HostModel {
         guard try done() else { throw ServerSetupError(message) }
     }
 
-    func leave() { run { try await self.send(.leave) } }
+    func leave() {
+        run {
+            if self.network.isConfigured { await self.network.forget() } else { try await self.send(.leave) }
+        }
+    }
+
     func requestPermissions() { run { try await self.send(.requestPermissions) } }
 
     func setAllowed(_ name: String, _ allowed: Bool) {
@@ -144,11 +197,12 @@ final class HostModel {
     }
 
     private func invite() async -> String? {
+        if network.isConfigured { return network.invite() }
         do {
             switch try await client.request(.invite) {
             case .invite(let invite): return invite
             case .failed(let why): problem = why
-            case .status: break
+            case .status, .identity: break
             }
         } catch {
             problem = error.localizedDescription
@@ -156,14 +210,32 @@ final class HostModel {
         return nil
     }
 
-    func install() { run { try await Installer.run("install.sh") } }
-    func uninstall() { run { try await Installer.run("uninstall.sh") } }
+    func install() {
+        run {
+            self.handOverFailed = false
+            try await Installer.run("install.sh")
+        }
+    }
+
+    /// Afterwards the app carries on in the network, to view other computers.
+    func uninstall() {
+        run {
+            var identity: NodeIdentity?
+            if !self.network.isConfigured, case .identity(let current)? = try? await self.client.request(.identity) {
+                identity = current
+            }
+            try await Installer.run("uninstall.sh")
+            await self.refresh()
+            // Still there if the user cancelled.
+            if let identity, !self.isInstalled { try await self.network.adopt(identity) }
+        }
+    }
 
     private func send(_ request: AdminRequest) async throws {
         switch try await client.request(request) {
         case .status(let new): status = new
         case .failed(let why): problem = why
-        case .invite: break
+        case .invite, .identity: break
         }
     }
 
@@ -179,14 +251,15 @@ final class HostModel {
     }
 }
 
-/// Other computers are reached through the service, as this Mac.
+/// Other computers are reached from the app, or through the service if that has this Mac's place.
 extension HostModel: Connector {
-    var deviceName: String { status?.name ?? "this Mac" }
+    var deviceName: String { (network.isConfigured ? network.deviceName : status?.name) ?? "this Mac" }
     func dial(_ service: Service, on computer: String) async throws -> any ByteStream {
-        try await DaemonDialer().dial(service, on: computer)
+        if network.isConfigured { return try await network.dial(service, on: computer) }
+        return try await DaemonDialer().dial(service, on: computer)
     }
     /// The service looks after the network, also for those viewing this Mac.
-    func rejoin() async {}
+    func rejoin() async { if network.isConfigured, !isHandingOver { await network.rejoin() } }
     func isDirect(to computer: String) -> Bool? { computers.first { $0.name == computer }?.isDirect }
 }
 

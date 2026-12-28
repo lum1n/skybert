@@ -47,7 +47,7 @@ targets:
       - package: Wired
       - target: SkybertViewer_iOS
       - target: WiredBridge_iOS
-  # A computer's screen and its controls, for both apps.
+  # The network, a computer's screen and its controls, for both apps.
   SkybertViewer:
     type: library.static
     platform: [iOS, macOS]
@@ -59,6 +59,8 @@ targets:
     dependencies:
       - package: SkybertKit
       - package: SkybertMedia
+      - package: Wired
+      - target: WiredBridge_${platform}
   WiredBridge:
     type: library.static
     platform: [iOS, macOS]
@@ -135,6 +137,7 @@ targets:
         PRODUCT_MODULE_NAME: SkybertHost
         INFOPLIST_KEY_CFBundleDisplayName: Skybert
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Skybert connects straight to your other computers when they are on the same network.
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         # Runs the installer and talks to a system daemon, which the sandbox forbids.
         ENABLE_APP_SANDBOX: NO
@@ -142,7 +145,9 @@ targets:
     dependencies:
       - package: SkybertKit
       - package: SkybertMedia
+      - package: Wired
       - target: SkybertViewer_macOS
+      - target: WiredBridge_macOS
       - target: skybertd
         embed: true
         codeSign: true

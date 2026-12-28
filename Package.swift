@@ -24,9 +24,9 @@ if !host {
         .target(name: "SkybertAgent", dependencies: [kit, media], path: "Host/Agent"),
         .executableTarget(
             name: "skybert-agent", dependencies: [kit, wired, "WiredBridge", "SkybertAgent"], path: "Host/skybert-agent"),
-        .target(name: "SkybertViewer", dependencies: [kit, media], path: "Viewer"),
+        .target(name: "SkybertViewer", dependencies: [kit, media, wired, "WiredBridge"], path: "Viewer"),
         .executableTarget(name: "SkybertHost", dependencies: [kit, viewer], path: "Host/SkybertHost"),
-        .executableTarget(name: "Skybert", dependencies: [kit, viewer, wired, "WiredBridge"], path: "Skybert"),
+        .executableTarget(name: "Skybert", dependencies: [kit, viewer], path: "Skybert"),
     ]
 }
 

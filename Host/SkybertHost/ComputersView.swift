@@ -3,18 +3,22 @@ import SwiftUI
 
 /// The computers this Mac can view.
 struct ComputersView: View {
-    let showSetup: () -> Void
     @Environment(HostModel.self) private var model
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        if model.status?.network != .joined {
+        if model.networkState == .notConfigured {
+            Form {
+                ProblemSection()
+                SetupSection()
+            }
+            .formStyle(.grouped)
+            .disabled(model.busy)
+        } else if model.networkState != .joined {
             ContentUnavailableView {
                 Label("Not Connected", systemImage: "network.slash")
             } description: {
                 Text(model.summary)
-            } actions: {
-                Button("Show Setup", action: showSetup)
             }
         } else if model.computers.isEmpty {
             ContentUnavailableView(

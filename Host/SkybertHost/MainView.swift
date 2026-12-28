@@ -6,16 +6,11 @@ struct MainView: View {
     enum Pane { case computers, thisMac }
 
     @Environment(HostModel.self) private var model
-    @State private var pane: Pane?
-
-    /// Until the user picks one: whatever there is to do first.
-    private var shown: Pane {
-        pane ?? (model.status == nil || model.status?.network == .notConfigured ? .thisMac : .computers)
-    }
+    @State private var pane = Pane.computers
 
     var body: some View {
-        TabView(selection: Binding(get: { shown }, set: { pane = $0 })) {
-            ComputersView(showSetup: { pane = .thisMac })
+        TabView(selection: $pane) {
+            ComputersView()
                 .tabItem { Text("Computers") }
                 .tag(Pane.computers)
             ThisMacView()
@@ -25,6 +20,9 @@ struct MainView: View {
         .padding()
         .frame(width: 500)
         .frame(minHeight: 460)
+        .sheet(isPresented: Binding(get: { model.shownInvite != nil }, set: { if !$0 { model.shownInvite = nil } })) {
+            InviteSheet(invite: model.shownInvite ?? "")
+        }
     }
 }
 
@@ -34,21 +32,25 @@ private struct ThisMacView: View {
 
     var body: some View {
         Form {
-            if let problem = model.problem {
-                Section { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
-            }
-            if model.status?.network ?? .notConfigured == .notConfigured { SetupSection() }
+            ProblemSection()
+            if model.networkState == .notConfigured { SetupSection() } else { NetworkSection() }
             ServiceSection()
             if let status = model.status {
-                if status.network != .notConfigured { NetworkSection(status: status) }
                 if status.network == .joined { DevicesSection(status: status) }
                 PermissionsSection(status: status)
             }
         }
         .formStyle(.grouped)
         .disabled(model.busy)
-        .sheet(isPresented: Binding(get: { model.shownInvite != nil }, set: { if !$0 { model.shownInvite = nil } })) {
-            InviteSheet(invite: model.shownInvite ?? "")
+    }
+}
+
+struct ProblemSection: View {
+    @Environment(HostModel.self) private var model
+
+    var body: some View {
+        if let problem = model.problem {
+            Section { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
         }
     }
 }
@@ -58,7 +60,7 @@ private struct ServiceSection: View {
 
     var body: some View {
         Section {
-            LabeledContent("Service") {
+            LabeledContent("Share this Mac") {
                 if !model.isInstalled {
                     Button("Install…") { model.install() }
                 } else {
@@ -67,15 +69,19 @@ private struct ServiceSection: View {
                 }
             }
         } footer: {
-            Text(model.isInstalled
-                ? model.summary
-                : "The service runs in the background, so this Mac can be reached before anyone logs in.")
+            if !model.isInstalled {
+                Text("To let your other devices see and control this Mac, install the Skybert service. It runs in the background, so this Mac can be reached before anyone logs in. Viewing other computers doesn't need it.")
+            } else if model.status == nil {
+                Text("The service isn't running, or you aren't an administrator of this Mac.")
+            } else {
+                Text("The service is running. Only devices you turn on below can connect.")
+            }
         }
     }
 }
 
 /// One button for a new network, and a way in for those who already have one.
-private struct SetupSection: View {
+struct SetupSection: View {
     @Environment(HostModel.self) private var model
     @State private var name = NodeName.suggestion(from: Host.current().localizedName ?? "", fallback: "mac")
     @State private var invite = ""
@@ -107,14 +113,12 @@ private struct SetupSection: View {
                     .disabled(!NodeName.isValid(name))
                 DisclosureGroup("Options") {
                     TextField("Name of this Mac", text: $name)
-                    if model.status != nil {
-                        SecureField("Existing invite", text: $invite, prompt: Text("wired1…"))
-                        Button("Join with Invite") {
-                            model.join(name: name, invite: invite)
-                            invite = ""
-                        }
-                        .disabled(!NodeName.isValid(name) || invite.isEmpty)
+                    SecureField("Existing invite", text: $invite, prompt: Text("wired1…"))
+                    Button("Join with Invite") {
+                        model.join(name: name, invite: invite)
+                        invite = ""
                     }
+                    .disabled(!NodeName.isValid(name) || invite.isEmpty)
                 }
             }
         } footer: {
@@ -124,13 +128,12 @@ private struct SetupSection: View {
 }
 
 private struct NetworkSection: View {
-    let status: HostStatus
     @Environment(HostModel.self) private var model
 
     var body: some View {
         Section("Network") {
-            LabeledContent("Name", value: status.name ?? "")
-            if status.network == .joined {
+            LabeledContent("Name", value: model.deviceName)
+            if model.networkState == .joined {
                 Button("Show Invite Code…") { model.showInvite() }
             }
             Button("Leave Network", role: .destructive) { model.leave() }

@@ -106,16 +106,20 @@ public struct HostStatus: Codable, Sendable, Equatable {
 
 public enum AdminRequest: Codable, Sendable, Equatable {
     case status
-    case join(name: String, invite: String)
+    /// With the key that name already has in the network, if the app joined with it before.
+    case join(name: String, invite: String, key: Data? = nil)
     case leave
     case setAllowed([String])
     case requestPermissions
     /// The network's invite, to show a new device.
     case invite
+    /// All the app needs to carry on as this computer once the service is gone.
+    case identity
 }
 
 public enum AdminResponse: Codable, Sendable, Equatable {
     case status(HostStatus)
     case invite(String)
+    case identity(NodeIdentity)
     case failed(String)
 }

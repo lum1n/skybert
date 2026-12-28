@@ -1,4 +1,5 @@
 import SkybertKit
+import SkybertViewer
 import SwiftUI
 import UIKit
 import VisionKit
