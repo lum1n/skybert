@@ -1,41 +1,48 @@
 #!/usr/bin/env bash
 # Builds wired (https://github.com/lum1n/wired) for the apps and packages it into
 # Wired/, a local Swift package: the generated bindings plus WiredFFI.xcframework.
+# Wired/VERSION names the release. Every node in a network must speak the same wired
+# protocol, so change it together with the other nodes.
 #
 # macOS: runs wired's own bindings/swift/scripts/xcframework.sh (iOS, simulator, macOS).
 # Linux: cross-compiles arm64 iOS and macOS slices with clang and the Darwin SDK that
 #        `xtool sdk install` sets up, and builds the host library for `swift test`.
 #
-#   WIRED_SRC        wired checkout (default: ../wired)
+#   WIRED_SRC        build this wired checkout, as it is, instead of the release in Wired/VERSION
+#   WIRED_REPO       where to fetch that release (default: https://github.com/lum1n/wired)
 #   WIRED_PLATFORMS  Linux only: "host ios macos" (default), or some of them
 #   XTOOL_SDK        Linux only: Darwin SDK (default: ~/.config/xtool/darwin.xtoolsdk)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CHECKOUT="$(cd "${WIRED_SRC:-$ROOT/../wired}" && pwd)"
 KIT="$ROOT/Wired"
 FW="$KIT/WiredFFI.xcframework"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 
-# Build from a copy, so nothing is written to the wired checkout.
+# Build from a copy, so nothing is written to the wired checkout. target/ stays between builds.
 SRC="$ROOT/.build-wired/src"
 SWIFT="$SRC/bindings/swift"
 mkdir -p "$SRC"
-rsync -a --delete --exclude .git --exclude /target --exclude .build --exclude node_modules \
-  --exclude /bindings/swift/lib --exclude /bindings/go/lib "$CHECKOUT/" "$SRC/"
-# libc 0.2.190 to 0.2.192 only define in6_ifreq and the RTM_*/RTAX_* constants for macOS, so
-# iroh's netdev and netwatch don't compile for iOS. 0.2.189 is the last version that works.
-LIBC="$(grep -A1 '^name = "libc"$' "$SRC/Cargo.lock" | sed -n 's/^version = "0\.2\.\(.*\)"/\1/p')"
-if [[ "$LIBC" -ge 190 && "$LIBC" -le 192 ]]; then
-  cargo update --manifest-path "$SRC/Cargo.toml" -p "libc@0.2.$LIBC" --precise 0.2.189
+if [[ -n "${WIRED_SRC:-}" ]]; then
+  VERSION="$(cd "$WIRED_SRC" && pwd)"
+  rsync -a --delete --exclude .git --exclude /target --exclude .build --exclude node_modules \
+    --exclude /bindings/swift/lib --exclude /bindings/go/lib "$VERSION/" "$SRC/"
+else
+  VERSION="$(<"$KIT/VERSION")"
+  git -C "$SRC" init -q
+  git -C "$SRC" fetch -q --depth 1 "${WIRED_REPO:-https://github.com/lum1n/wired}" "refs/tags/$VERSION"
+  git -C "$SRC" checkout -q --force --detach FETCH_HEAD
+  git -C "$SRC" clean -fdq
 fi
-
-mkdir -p "$KIT/Sources/Wired" "$KIT/Sources/WiredHostFFI/include"
+echo "building wired $VERSION"
+mkdir -p "$KIT/lib" "$KIT/Sources/Wired" "$KIT/Sources/WiredHostFFI/include"
+rm -f "$KIT/lib/version" # what the xcframework was built from; written once it is there
 cp "$SWIFT/Sources/Wired/"*.swift "$KIT/Sources/Wired/"
 
 if [[ "$(uname)" == "Darwin" ]]; then
   "$SWIFT/scripts/xcframework.sh"
   rm -rf "$FW"
   cp -R "$SWIFT/WiredFFI.xcframework" "$FW"
+  echo "$VERSION" >"$KIT/lib/version"
   echo "wired -> $FW"
   exit 0
 fi
@@ -117,4 +124,5 @@ PLIST
 rm -rf "$FW"
 mkdir -p "$FW"
 cp -R "$STAGE/." "$FW/"
+echo "$VERSION" >"$KIT/lib/version"
 echo "wired -> $FW (${PLATFORMS[*]})"

@@ -8,12 +8,14 @@ Everything compiles and links for macOS and iOS, and the protocol, pacing, routi
 
 ## Build
 
-On a Mac with Xcode, Rust and XcodeGen, and wired checked out next to this repository (or `WIRED_SRC` set):
+On a Mac with Xcode, Rust and XcodeGen:
 
 ```sh
 scripts/build-wired.sh     # Wired/WiredFFI.xcframework
 scripts/bootstrap-mac.sh   # Skybert.xcodeproj
 ```
+
+`build-wired.sh` fetches and builds the wired release named in `Wired/VERSION`. To move to another one, change that file and build again; every node in the network, the anchor included, must speak the same wired protocol. `WIRED_SRC=../wired` builds a checkout instead.
 
 Put your team in `Config/Local.xcconfig` (see `Config/Skybert.xcconfig`). Schemes: `Skybert` (iOS) and `SkybertHost` (macOS, with the daemon and agent inside).
 
