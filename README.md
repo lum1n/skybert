@@ -27,9 +27,11 @@ On Linux, `scripts/build-wired.sh` and `scripts/check.sh` compile every target a
 
 ## Set up
 
-1. Mac: open SkybertHost, install the service, and join with an invite from the anchor. Allow Screen Recording and Accessibility.
-2. iPhone or iPad: scan the code from "Show Invite Code…" on the Mac, or paste the invite.
-3. Mac: turn the device on under Devices. Until then it can't connect.
+1. Mac: open SkybertHost from the menu bar and press **Set Up Skybert**. It installs the service, creates a small server on your [exe.dev](https://exe.dev) account (a paid plan is needed) and joins its network. If ssh on the Mac already reaches exe.dev, that is all; otherwise the browser opens for you to approve a key, which you copy and paste back. The key lasts a day, reaches only servers Skybert made, and isn't stored. Allow Screen Recording and Accessibility.
+1. iPhone or iPad: scan the code the Mac shows when it's done (later: "Show Invite Code…"), or paste the invite.
+1. Mac: turn the device on under Devices. Until then it can't connect.
+
+A second Mac on the same exe.dev account finds the first one's server and joins the same network. Leaving a network doesn't delete the server; do that at exe.dev. To use your own server instead, run a wired anchor there and paste what `wired invite` prints under Options.
 
 Only an administrator of the Mac can change these settings. After updating SkybertHost, choose "Update…" to replace the installed service. "Uninstall…" keeps the network identity and settings, so installing again carries on.
 

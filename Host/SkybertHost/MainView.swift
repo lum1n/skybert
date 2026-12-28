@@ -10,9 +10,10 @@ struct MainView: View {
             if let problem = model.problem {
                 Section { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
             }
+            if model.status?.network ?? .notConfigured == .notConfigured { SetupSection() }
             ServiceSection()
             if let status = model.status {
-                NetworkSection(status: status)
+                if status.network != .notConfigured { NetworkSection(status: status) }
                 if status.network == .joined { DevicesSection(status: status) }
                 PermissionsSection(status: status)
             }
@@ -21,6 +22,9 @@ struct MainView: View {
         .disabled(model.busy)
         .frame(width: 460)
         .frame(minHeight: 420)
+        .sheet(isPresented: Binding(get: { model.shownInvite != nil }, set: { if !$0 { model.shownInvite = nil } })) {
+            InviteSheet(invite: model.shownInvite ?? "")
+        }
     }
 }
 
@@ -45,33 +49,66 @@ private struct ServiceSection: View {
     }
 }
 
-private struct NetworkSection: View {
-    let status: HostStatus
+/// One button for a new network, and a way in for those who already have one.
+private struct SetupSection: View {
     @Environment(HostModel.self) private var model
     @State private var name = NodeName.suggestion(from: Host.current().localizedName ?? "", fallback: "mac")
     @State private var invite = ""
-    @State private var shownInvite: String?
+
+    var body: some View {
+        Section {
+            if let progress = model.progress {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(progress)
+                }
+            } else if model.needsKey {
+                Text("In your browser, sign in to exe.dev and approve the key. Copy it, then come back and paste it here.")
+                HStack {
+                    // The system's own button may read the clipboard without asking.
+                    PasteButton(payloadType: String.self) { texts in
+                        let text = texts.first ?? ""
+                        Task { @MainActor in model.setUp(name: name, pasted: text) }
+                    }
+                    Button("Open Browser Again") { model.openApprovalPage() }
+                    Spacer()
+                    Button("Cancel") { model.cancelSetUp() }
+                }
+            } else {
+                Button("Set Up Skybert") { model.setUp(name: name) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity)
+                    .disabled(!NodeName.isValid(name))
+                DisclosureGroup("Options") {
+                    TextField("Name of this Mac", text: $name)
+                    if model.status != nil {
+                        SecureField("Existing invite", text: $invite, prompt: Text("wired1…"))
+                        Button("Join with Invite") {
+                            model.join(name: name, invite: invite)
+                            invite = ""
+                        }
+                        .disabled(!NodeName.isValid(name) || invite.isEmpty)
+                    }
+                }
+            }
+        } footer: {
+            Text("Your devices find each other through a small server of your own. Skybert creates it on your exe.dev account, which needs a paid plan, or uses the one it made for another Mac.")
+        }
+    }
+}
+
+private struct NetworkSection: View {
+    let status: HostStatus
+    @Environment(HostModel.self) private var model
 
     var body: some View {
         Section("Network") {
-            if status.network == .notConfigured {
-                TextField("Name of this Mac", text: $name)
-                SecureField("Invite", text: $invite, prompt: Text("wired1…"))
-                Button("Join") {
-                    model.join(name: name, invite: invite)
-                    invite = ""
-                }
-                .disabled(!NodeName.isValid(name) || invite.isEmpty)
-            } else {
-                LabeledContent("Name", value: status.name ?? "")
-                if status.network == .joined {
-                    Button("Show Invite Code…") { Task { shownInvite = await model.invite() } }
-                }
-                Button("Leave Network", role: .destructive) { model.leave() }
+            LabeledContent("Name", value: status.name ?? "")
+            if status.network == .joined {
+                Button("Show Invite Code…") { model.showInvite() }
             }
-        }
-        .sheet(isPresented: Binding(get: { shownInvite != nil }, set: { if !$0 { shownInvite = nil } })) {
-            InviteSheet(invite: shownInvite ?? "")
+            Button("Leave Network", role: .destructive) { model.leave() }
         }
     }
 }

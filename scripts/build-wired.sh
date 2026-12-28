@@ -33,6 +33,12 @@ else
   git -C "$SRC" checkout -q --force --detach FETCH_HEAD
   git -C "$SRC" clean -fdq
 fi
+# Skybert puts this release on the servers it sets up, which must speak the same protocol.
+SERVER="$(sed -n 's/.*wiredVersion = "\(.*\)"/\1/p' "$ROOT/SkybertKit/Sources/SkybertKit/ServerScript.swift")"
+grep -q "^version = \"$SERVER\"" "$SRC/Cargo.toml" || {
+  echo "wired $VERSION isn't $SERVER, which servers get. Update the version and checksums in ServerScript.swift." >&2
+  exit 1
+}
 echo "building wired $VERSION"
 mkdir -p "$KIT/lib" "$KIT/Sources/Wired" "$KIT/Sources/WiredHostFFI/include"
 rm -f "$KIT/lib/version" # what the xcframework was built from; written once it is there

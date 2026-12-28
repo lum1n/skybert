@@ -28,7 +28,7 @@ struct SetupView: View {
                 } header: {
                     Text("Invite")
                 } footer: {
-                    Text("Skybert on your Mac shows the invite as a code. The VPS prints it too.")
+                    Text("On your Mac, open SkybertHost and choose Set Up Skybert. It ends with a code to scan here.")
                 }
                 Section {
                     TextField("Name", text: $name)

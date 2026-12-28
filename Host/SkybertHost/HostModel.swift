@@ -10,6 +10,12 @@ final class HostModel {
     private(set) var needsUpdate = false
     private(set) var problem: String?
     private(set) var busy = false
+    /// What the setup is doing, while it runs.
+    private(set) var progress: String?
+    /// The browser is open, and the user has a key to bring back from it.
+    private(set) var needsKey = false
+    /// The invite being shown as a code.
+    var shownInvite: String?
     private let client = AdminClient()
 
     init() {
@@ -43,6 +49,87 @@ final class HostModel {
     }
 
     func join(name: String, invite: String) { run { try await self.send(.join(name: name, invite: invite)) } }
+
+    /// Everything between a fresh Mac and a code to scan: the service, a server, and joining its network.
+    func setUp(name: String) {
+        needsKey = false
+        run {
+            if self.status == nil {
+                self.progress = "Installing the service…"
+                if !self.isInstalled || self.needsUpdate { try await Installer.run("install.sh") }
+                await self.refresh()
+                // The user cancelled.
+                guard self.isInstalled else { return }
+                try await self.wait(seconds: 20, "The service didn't start.") { self.status != nil }
+            }
+            self.progress = "Looking for your exe.dev account…"
+            if let runner = await ExeSSHRunner.ifSignedIn() {
+                try await self.setUp(name: name, runner: runner)
+            } else {
+                self.openApprovalPage()
+            }
+        }
+    }
+
+    func setUp(name: String, pasted: String) {
+        guard let key = ExeDev.key(in: pasted) else {
+            problem = "That isn't an exe.dev key. It starts with “exe1.”."
+            return
+        }
+        needsKey = false
+        run {
+            do {
+                try await self.setUp(name: name, runner: ExeHTTPSRunner(key: key))
+            } catch {
+                // The key is still good for most failures, and may still be on the clipboard.
+                self.needsKey = true
+                throw error
+            }
+        }
+    }
+
+    func openApprovalPage() {
+        needsKey = true
+        NSWorkspace.shared.open(ExeDev.approvalPage)
+    }
+
+    func cancelSetUp() {
+        needsKey = false
+        problem = nil
+    }
+
+    func showInvite() { Task { shownInvite = await invite() } }
+
+    private func setUp(name: String, runner: any ExeRunner) async throws {
+        let invite = try await ExeDev(runner: runner).setUp { step in
+            await MainActor.run {
+                self.progress = switch step {
+                case .looking: "Looking for your server…"
+                case .creating: "Creating your server. This can take a few minutes…"
+                case .installing: "Setting up your server…"
+                case .publishing, .checking: "Checking that your server can be reached…"
+                }
+            }
+        }
+        progress = "Joining your network…"
+        try await send(.join(name: name, invite: invite))
+        guard problem == nil else { return }
+        try await wait(seconds: 60, "The server is ready, but this Mac hasn't joined yet. It keeps trying.") {
+            if case .failed(let why)? = self.status?.network { throw ServerSetupError("Can't join: \(why)") }
+            return self.status?.network == .joined
+        }
+        shownInvite = await self.invite()
+    }
+
+    private func wait(seconds: Int, _ message: String, until done: () throws -> Bool) async throws {
+        for _ in 0..<seconds {
+            if try done() { return }
+            try await Task.sleep(for: .seconds(1))
+            await refresh()
+        }
+        guard try done() else { throw ServerSetupError(message) }
+    }
+
     func leave() { run { try await self.send(.leave) } }
     func requestPermissions() { run { try await self.send(.requestPermissions) } }
 
@@ -52,7 +139,7 @@ final class HostModel {
         run { try await self.send(.setAllowed(names.sorted())) }
     }
 
-    func invite() async -> String? {
+    private func invite() async -> String? {
         do {
             switch try await client.request(.invite) {
             case .invite(let invite): return invite
@@ -82,6 +169,7 @@ final class HostModel {
         Task {
             do { try await body() } catch { problem = error.localizedDescription }
             busy = false
+            progress = nil
             await refresh()
         }
     }
