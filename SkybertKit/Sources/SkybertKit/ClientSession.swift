@@ -112,7 +112,8 @@ public final class ClientSession: Sendable {
             },
             Task { [self] in
                 for await message in outgoing {
-                    guard let data = try? Wire.encode(message) else { continue }
+                    // The host drops the connection over a larger message, such as a huge clipboard.
+                    guard let data = try? Wire.encode(message), data.count <= FrameStream.controlLimit else { continue }
                     do { try await control.write(data) } catch { return finish("The connection was lost.") }
                 }
             },

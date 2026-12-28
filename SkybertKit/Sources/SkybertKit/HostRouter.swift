@@ -90,8 +90,15 @@ public actor HostRouter {
     }
 
     private func downlink(_ link: Link, hello: Data) async {
+        var toldSwitching = false
         while !link.isClosed {
             guard let open = active else {
+                // Also for a client that connects now: it would take the silence for a lost connection.
+                if !toldSwitching {
+                    toldSwitching = true
+                    await tellSwitching(link)
+                    continue
+                }
                 await withCheckedContinuation { waiters.append($0) }
                 continue
             }
@@ -100,6 +107,7 @@ public actor HostRouter {
                 if generation == current { try? await Task.sleep(for: .milliseconds(200)) }
                 continue
             }
+            toldSwitching = false
             while let frame = try? await backend.next() {
                 do {
                     try await link.client.write(frame)
@@ -111,10 +119,15 @@ public actor HostRouter {
             // The agent ended the stream itself, unless it is about to be replaced or restarted.
             if generation == current { try? await Task.sleep(for: .milliseconds(500)) }
             if generation == current { return }
-            if link.service == .control, !link.isClosed, let notice = try? Wire.encode(HostMessage.state(.switching)) {
-                try? await link.client.write(notice)
-            }
+            toldSwitching = true
+            await tellSwitching(link)
         }
+    }
+
+    private func tellSwitching(_ link: Link) async {
+        guard link.service == .control, !link.isClosed, let notice = try? Wire.encode(HostMessage.state(.switching))
+        else { return }
+        try? await link.client.write(notice)
     }
 
     private func connect(_ link: Link, open: Open, hello: Data, generation current: Int) async -> FrameStream? {
