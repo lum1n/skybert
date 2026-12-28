@@ -1,6 +1,6 @@
 import SkybertKit
+import SkybertViewer
 import SwiftUI
-import Wired
 
 struct MacList: View {
     @Environment(Network.self) private var network
@@ -18,9 +18,9 @@ struct MacList: View {
                 }
                 Section {
                     ForEach(network.macs) { mac in
-                        Button { open = RemoteSession(mac: mac.name, network: network) } label: {
+                        Button { open = RemoteSession(computer: mac.name, network: network) } label: {
                             LabeledContent {
-                                if let path = mac.path { Text(path == .direct ? "Direct" : "Relayed") }
+                                if let direct = mac.isDirect { Text(direct ? "Direct" : "Relayed") }
                             } label: {
                                 Label(mac.name, systemImage: "desktopcomputer")
                             }

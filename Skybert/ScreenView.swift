@@ -1,6 +1,7 @@
 import AVFoundation
 import GameController
 import SkybertKit
+import SkybertViewer
 import SwiftUI
 import UIKit
 
@@ -28,7 +29,7 @@ final class ScreenController: UIViewController, UIGestureRecognizerDelegate, UIP
     private let cursorView = UIImageView()
     private var observers: [NSObjectProtocol] = []
     private var lastTap = (time: 0.0, count: 0)
-    private var scrollRemainder = CGPoint.zero
+    private var cursorShape: CursorShape?
 
     init(session: RemoteSession) {
         self.session = session
@@ -69,7 +70,7 @@ final class ScreenController: UIViewController, UIGestureRecognizerDelegate, UIP
         GCKeyboard.coalesced?.keyboardInput?.keyChangedHandler = nil
     }
 
-    func show(_ viewport: Viewport, cursor: (image: UIImage, shape: CursorShape)?) {
+    func show(_ viewport: Viewport, cursor: CursorShape?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let scale = viewport.scale
@@ -77,8 +78,11 @@ final class ScreenController: UIViewController, UIGestureRecognizerDelegate, UIP
             x: viewport.originX, y: viewport.originY, width: viewport.remoteWidth * scale,
             height: viewport.remoteHeight * scale)
         let point = viewport.viewPoint(x: viewport.pointerX, y: viewport.pointerY)
-        if let (image, shape) = cursor {
-            if cursorView.image !== image { cursorView.image = image }
+        if let cursor, cursor != cursorShape, let image = UIImage(data: cursor.png) {
+            cursorShape = cursor
+            cursorView.image = image
+        }
+        if let shape = cursorShape {
             // Never smaller than on the Mac: a fitted display would make it a speck.
             let size = max(scale, 0.8)
             cursorView.frame = CGRect(
@@ -148,8 +152,6 @@ final class ScreenController: UIViewController, UIGestureRecognizerDelegate, UIP
         let gain = 1 + min(speed / 800, 2)
         session.movePointer(dx: distance.x * gain, dy: distance.y * gain)
     }
-
-    
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
         let now = MonotonicClock.now

@@ -45,7 +45,20 @@ targets:
       - package: SkybertKit
       - package: SkybertMedia
       - package: Wired
+      - target: SkybertViewer_iOS
       - target: WiredBridge_iOS
+  # A computer's screen and its controls, for both apps.
+  SkybertViewer:
+    type: library.static
+    platform: [iOS, macOS]
+    sources: [Viewer]
+    settings:
+      base:
+        PRODUCT_NAME: SkybertViewer
+        PRODUCT_MODULE_NAME: SkybertViewer
+    dependencies:
+      - package: SkybertKit
+      - package: SkybertMedia
   WiredBridge:
     type: library.static
     platform: [iOS, macOS]
@@ -117,15 +130,19 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SKYBERT_BUNDLE_PREFIX).host
+        # Skybert.app to the user; the target can't share its name with the iOS app's.
+        PRODUCT_NAME: Skybert
+        PRODUCT_MODULE_NAME: SkybertHost
         INFOPLIST_KEY_CFBundleDisplayName: Skybert
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_LSUIElement: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         # Runs the installer and talks to a system daemon, which the sandbox forbids.
         ENABLE_APP_SANDBOX: NO
         ENABLE_HARDENED_RUNTIME: YES
     dependencies:
       - package: SkybertKit
+      - package: SkybertMedia
+      - target: SkybertViewer_macOS
       - target: skybertd
         embed: true
         codeSign: true

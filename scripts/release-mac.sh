@@ -24,7 +24,7 @@ find "$WORK/root/Applications" -mindepth 1 -maxdepth 1 ! -name '*.app' -exec mv 
 mkdir "$WORK/scripts"
 cat >"$WORK/scripts/postinstall" <<'POST'
 #!/bin/bash
-exec /bin/bash "$3/Applications/SkybertHost.app/Contents/Resources/install.sh"
+exec /bin/bash "$3/Applications/Skybert.app/Contents/Resources/install.sh"
 POST
 chmod +x "$WORK/scripts/postinstall"
 # Without this, the installer may "update" a copy of the app somewhere else.

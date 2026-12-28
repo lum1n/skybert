@@ -116,9 +116,7 @@ import WiredBridge
         _ = try await admin.request(.join(name: "mac", invite: " \(vps.invite())\n"))
         try await eventually("the Mac joins") { try await status().network == .joined }
         try await eventually("the agent registers") { try await status().session == .loginWindow }
-        #expect(try await status().members == [
-            NetworkMember(name: "ipad", isAnchor: false), NetworkMember(name: "vps", isAnchor: true),
-        ])
+        #expect(try await status().members.map { [$0.name, "\($0.isAnchor)"] } == [["ipad", "false"], ["vps", "true"]])
 
         // Nobody is allowed until the user says so.
         await #expect(throws: (any Error).self) { try await ipad.open(.control, on: "mac") }
@@ -166,6 +164,72 @@ import WiredBridge
         listener.close()
         await core.stop()
         await ipad.close()
+        await vps.close()
+    }
+
+    /// One computer viewing another, both with nothing but their daemons in the network.
+    @Test(.timeLimit(.minutes(1))) func aComputerViewsAnotherThroughItsDaemon() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("skybert-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let vps = try await anchor(options: AnchorOptions(
+            name: "vps", bindHost: "127.0.0.1", port: 0, qadPort: 0, publicHost: "127.0.0.1", ephemeral: true))
+
+        func start(_ name: String) async throws -> (core: DaemonCore, listener: UnixListener, socket: String) {
+            let home = directory.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            let socket = home.appendingPathComponent("s").path
+            let core = try DaemonCore(directory: home, access: .init { _ in true }) { print("\(name): \($0)") }
+            let listener = try UnixListener(path: socket, mode: 0o600) { stream in
+                Task { await core.serve(stream, user: 0) }
+            }
+            _ = try await AdminClient(path: socket).request(.join(name: name, invite: vps.invite()))
+            return (core, listener, socket)
+        }
+        let desk = try await start("desk"), laptop = try await start("laptop")
+        let screen = Screen()
+        let agent = Task {
+            try await AgentLink(path: desk.socket, kind: .loginWindow, backend: screen) {
+                Permissions(screenRecording: true, accessibility: true)
+            }.run()
+        }
+        func status(_ socket: String) async throws -> HostStatus? {
+            guard case .status(let status) = try await AdminClient(path: socket).request(.status) else { return nil }
+            return status
+        }
+        try await eventually("the laptop sees the desk") {
+            try await status(laptop.socket)?.members.contains { $0.name == "desk" } == true
+        }
+        let dialer = DaemonDialer(path: laptop.socket)
+        await #expect(throws: DialError("That is this computer.")) { try await dialer.dial(.control, on: "laptop") }
+        do {
+            _ = try await dialer.dial(.control, on: "desk")
+            Issue.record("the desk let in a computer nobody approved")
+        } catch {
+            print("not approved: \(error.localizedDescription)")
+        }
+
+        _ = try await AdminClient(path: desk.socket).request(.setAllowed(["laptop"]))
+        let session = ClientSession(hello: ClientHello(screenWidth: 1, screenHeight: 1)) {
+            try await dialer.dial($0, on: "desk")
+        }
+        let seen = Seen(session)
+        try await session.start()
+        try await eventually("video arrives") { seen.frames.withLock { $0 } > 120 }
+        let delays = seen.delays.withLock { $0.sorted() }
+        print("capture to ack-send through the daemon: median \(delays[delays.count / 2] * 1000) ms")
+        session.send(.input(.text("hello")))
+        try await eventually("input arrives") { screen.typed.withLock { $0 } == [.text("hello")] }
+        #expect(try await status(laptop.socket)?.members.first { $0.name == "desk" }?.isDirect == true)
+
+        // Leaving the network takes the session along.
+        _ = try await AdminClient(path: laptop.socket).request(.leave)
+        try await eventually("the session ends") { seen.ended.withLock { $0 } }
+
+        agent.cancel()
+        for daemon in [desk, laptop] {
+            daemon.listener.close()
+            await daemon.core.stop()
+        }
         await vps.close()
     }
 }

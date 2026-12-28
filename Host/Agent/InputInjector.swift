@@ -75,7 +75,8 @@ final class InputInjector {
     }
 
     private func key(_ usage: UInt16, down: Bool) {
-        guard let code = KeyMap.virtualKey(for: usage) else { return }
+        let iso = KBGetLayoutType(Int16(LMGetKbdType())) == kKeyboardISO
+        guard let code = KeyMap.virtualKey(for: usage, iso: iso) else { return }
         if usage == KeyMap.capsLock {
             guard down else { return }
             capsLock.toggle()

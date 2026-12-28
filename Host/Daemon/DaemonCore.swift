@@ -33,7 +33,10 @@ public actor DaemonCore {
         self.router = router
         registry = nil
         let handler = Locked<DaemonCoreReference>(DaemonCoreReference())
-        registry = AgentRegistry(router: router, access: access) { request in
+        registry = AgentRegistry(router: router, access: access, dial: { service, computer in
+            guard let core = handler.withLock({ $0.core }) else { throw Problem(errorDescription: "The service is stopping.") }
+            return try await core.dial(service, on: computer)
+        }) { request in
             guard let core = handler.withLock({ $0.core }) else { return .failed("The daemon is stopping.") }
             return await core.handle(request)
         }
@@ -77,10 +80,20 @@ public actor DaemonCore {
             name: config.name, network: network,
             members: (node?.members() ?? [])
                 .filter { $0.name != config.name }
-                .map { NetworkMember(name: $0.name, isAnchor: $0.anchor) }
+                .map { member in
+                    NetworkMember(
+                        name: member.name, isAnchor: member.anchor,
+                        isDirect: node?.path(node: member.name).map { $0 == .direct })
+                }
                 .sorted { $0.name < $1.name },
             allowed: config.allowed, connected: await router.connected, session: session?.kind,
             permissions: session?.permissions)
+    }
+
+    private func dial(_ service: Service, on computer: String) async throws -> any ByteStream {
+        guard let node else { throw Problem(errorDescription: "This computer hasn't joined the network yet.") }
+        guard computer != config.name else { throw Problem(errorDescription: "That is this computer.") }
+        return try await node.open(service, on: computer)
     }
 
     private struct Problem: LocalizedError {

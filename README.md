@@ -1,10 +1,10 @@
 # Skybert
 
-See and control a Mac or a Linux desktop from an iPhone or iPad, over your own [wired](https://github.com/lum1n/wired) network. No VPN profile, and on a Mac it is built to work at the login window too.
+See and control a Mac or a Linux desktop from an iPhone, an iPad or another Mac, over your own [wired](https://github.com/lum1n/wired) network. No VPN profile, and on a Mac it is built to work at the login window too.
 
 ## Status
 
-Everything compiles and links for macOS and iOS, and the protocol, pacing, routing and access control are tested over a real wired network on Linux. **Capture, input, video decoding and the login window have not run on Apple hardware yet.** Start with the login window probe below.
+Everything compiles and links for macOS and iOS, and the protocol, pacing, routing and access control are tested over a real wired network on Linux. **Neither app has run on Apple hardware yet: not capture, input, video decoding, the Mac viewer's window or the login window.** Start with the login window probe below.
 
 The Linux host runs: capture, encoding, input and the clipboard are tested against real Sway and Hyprland desktops, with a test client in place of the iOS app.
 
@@ -19,7 +19,7 @@ scripts/bootstrap-mac.sh   # Skybert.xcodeproj
 
 `build-wired.sh` fetches and builds the wired release named in `Wired/VERSION`. To move to another one, change that file and build again; every node in the network, the anchor included, must speak the same wired protocol. `WIRED_SRC=../wired` builds a checkout instead.
 
-Put your team in `Config/Local.xcconfig` (see `Config/Skybert.xcconfig`). Schemes: `Skybert` (iOS) and `SkybertHost` (macOS, with the daemon and agent inside).
+Put your team in `Config/Local.xcconfig` (see `Config/Skybert.xcconfig`). Schemes: `Skybert` (iOS) and `SkybertHost` (macOS, builds `Skybert.app` with the daemon and agent inside).
 
 `swift test --package-path SkybertMedia` checks encoding and decoding on a Mac.
 
@@ -49,15 +49,26 @@ Everything runs as your user, so the session has to be running: there is no logi
 
 ## Set up a Mac
 
-1. Mac: open SkybertHost from the menu bar and press **Set Up Skybert**. It installs the service, creates a small server on your [exe.dev](https://exe.dev) account (a paid plan is needed) and joins its network. If ssh on the Mac already reaches exe.dev, that is all; otherwise the browser opens for you to approve a key, which you copy and paste back. The key lasts a day, reaches only servers Skybert made, and isn't stored. Allow Screen Recording and Accessibility.
+1. Mac: open Skybert and, under This Mac, press **Set Up Skybert**. It installs the service, creates a small server on your [exe.dev](https://exe.dev) account (a paid plan is needed) and joins its network. If ssh on the Mac already reaches exe.dev, that is all; otherwise the browser opens for you to approve a key, which you copy and paste back. The key lasts a day, reaches only servers Skybert made, and isn't stored. Allow Screen Recording and Accessibility.
 1. iPhone or iPad: scan the code the Mac shows when it's done (later: "Show Invite Code…"), or paste the invite.
 1. Mac: turn the device on under Devices. Until then it can't connect.
 
 A second Mac on the same exe.dev account finds the first one's server and joins the same network. Leaving a network doesn't delete the server; do that at exe.dev. To use your own server instead, run a wired anchor there and paste what `wired invite` prints under Options.
 
-Only an administrator of the Mac can change these settings. After updating SkybertHost, choose "Update…" to replace the installed service. "Uninstall…" keeps the network identity and settings, so installing again carries on.
+Only an administrator of the Mac can change these settings. After updating Skybert, choose "Update…" to replace the installed service. "Uninstall…" keeps the network identity and settings, so installing again carries on.
 
-## Use
+## Use on a Mac
+
+The Mac app both shares its Mac and shows other computers. Under Computers, or "Connect to" in the menu bar, choose one; each opens in its own window. The other computer has to allow this Mac first, like any device: under Devices on a Mac, or with `skybert allow my-mac` on Linux.
+
+- The pointer is where your mouse is. Pinch to zoom; the picture then follows the pointer to its edges.
+- While the window is in front, shortcuts go to the other computer, ⌘Q and ⌘W included. macOS keeps a few for itself, such as ⌘Tab. Close the window with its red button.
+- Text you copy on this Mac during a session is sent when you go back to its window, unless a password manager marked it as secret. "Send Clipboard" in the toolbar sends older text.
+- The toolbar menu also has the display, the quality and the statistics.
+
+The app reaches other computers through the Skybert service, as this Mac, so there is nothing else to set up. Only administrators of the Mac can do it.
+
+## Use on an iPhone or iPad
 
 Touch works like a trackpad:
 
@@ -104,11 +115,12 @@ WIRED_INVITE=wired1… skybert-agent standalone my-mac my-ipad
 | `WiredBridge`, `Wired` | wired streams as SkybertKit streams; the built wired library. |
 | `Host/skybertd`, `Host/Daemon` | Root daemon. Owns the wired node, so the Mac stays reachable across login and logout. |
 | `Host/skybert-agent`, `Host/Agent` | One per login session, and one in the login window. Captures, encodes, posts input. |
-| `Host/SkybertHost`, `Host/Support` | Menu bar app and the installer it runs. |
+| `Host/SkybertHost`, `Host/Support` | The Mac app, which shares and views, and the installer it runs. |
 | `Host/Linux` | The Linux host: the daemon and an agent in one user service, and its command line. `CSkybert` holds the Wayland and FFmpeg parts, with protocol code generated by `wayland-scanner`. |
+| `Viewer` | A session with another computer and its overlays, for both apps. |
 | `Skybert` | The iOS app. |
 
-A client opens two wired streams, `control@<mac>` and `video@<mac>`. The daemon passes whole frames to the agent whose session is on screen, and when that changes it replays the client's hello to the next agent, which starts with a keyframe.
+A client opens two wired streams, `control@<mac>` and `video@<mac>`. The Mac app asks its own daemon to open them and relay the bytes, so a Mac has one identity in the network. The daemon passes whole frames to the agent whose session is on screen, and when that changes it replays the client's hello to the next agent, which starts with a keyframe.
 
 wired has no datagrams, and a finished write only means QUIC has buffered the data. So the client acknowledges each frame, and the host skips pictures *before* encoding them while acknowledgements lag (`FramePacer`).
 

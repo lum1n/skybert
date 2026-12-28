@@ -61,7 +61,48 @@ public struct AgentLink: Sendable {
     }
 }
 
-/// The menu bar app's requests to the daemon, one connection each.
+/// Opens streams to other computers through the daemon, so that viewing them uses the network
+/// identity this computer already has.
+public struct DaemonDialer: Sendable {
+    private let path: String
+
+    public init(path: String = LocalPaths.socket) { self.path = path }
+
+    public func dial(_ service: Service, on computer: String) async throws -> any ByteStream {
+        let socket: UnixSocket
+        do {
+            socket = try UnixSocket.connect(to: path)
+        } catch {
+            throw DialError("The Skybert service isn't running on this computer.")
+        }
+        do {
+            try await socket.write(FrameStream.encode(Wire.encode(LocalHello.dial(service, on: computer))))
+            // What follows the answer belongs to the stream.
+            guard let answer = try await AgentRegistry.readFrame(socket, limit: 64 * 1024) else {
+                throw DialError("The Skybert service on this computer is too old to view others. Update it.")
+            }
+            if case .failed(let why) = try Wire.decode(DialAnswer.self, from: answer) { throw DialError(why) }
+            return socket
+        } catch {
+            socket.close()
+            throw error
+        }
+    }
+}
+
+public struct DialError: LocalizedError, Equatable {
+    public let errorDescription: String?
+    public init(_ message: String) { errorDescription = message }
+
+    /// Wired's refusal names services and nodes; the user needs to know what to do about it.
+    public static func explain(_ error: Error, computer: String, deviceName: String) -> String {
+        let text = error.localizedDescription
+        guard "\(text) \(error)".contains("Denied:") else { return text }
+        return "Allow “\(deviceName)” in Skybert on \(computer)."
+    }
+}
+
+/// The app's requests to the daemon, one connection each.
 public struct AdminClient: Sendable {
     private let path: String
 
