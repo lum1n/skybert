@@ -62,7 +62,7 @@ public actor DaemonCore {
             case .setAllowed(let names): try await setAllowed(names)
             case .requestPermissions: await registry.requestPermissions()
             case .invite:
-                guard let node else { return .failed("This Mac hasn't joined a network.") }
+                guard let node else { return .failed("This computer hasn't joined a network.") }
                 return .invite(node.invite())
             }
             return .status(await status())

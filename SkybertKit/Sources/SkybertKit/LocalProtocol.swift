@@ -2,8 +2,19 @@ import Foundation
 
 /// What runs over the daemon's Unix socket: agents, their channels, and the menu bar app.
 public enum LocalPaths {
+    #if os(Linux)
+    // One service per user, in their own directories.
+    public static let support = directory("XDG_STATE_HOME", or: NSHomeDirectory() + "/.local/state") + "/skybert"
+    public static let socket = directory("XDG_RUNTIME_DIR", or: "/run/user/\(getuid())") + "/skybert.sock"
+
+    private static func directory(_ variable: String, or fallback: String) -> String {
+        // The specification says to ignore relative paths.
+        ProcessInfo.processInfo.environment[variable].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? fallback
+    }
+    #else
     public static let support = "/Library/Application Support/Skybert"
     public static let socket = "/var/run/skybert.sock"
+    #endif
 }
 
 public struct Permissions: Codable, Sendable, Equatable {

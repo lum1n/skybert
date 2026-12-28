@@ -28,7 +28,7 @@ struct SetupView: View {
                 } header: {
                     Text("Invite")
                 } footer: {
-                    Text("On your Mac, open SkybertHost and choose Set Up Skybert. It ends with a code to scan here.")
+                    Text("On a Mac, open SkybertHost and choose Set Up Skybert. On Linux, run “skybert setup”. Either ends with a code to scan here.")
                 }
                 Section {
                     TextField("Name", text: $name)
@@ -37,7 +37,7 @@ struct SetupView: View {
                 } header: {
                     Text("This device")
                 } footer: {
-                    Text("Use a-z, 0-9 and dashes. You approve this name on the Mac.")
+                    Text("Use a-z, 0-9 and dashes. You approve this name on the computer.")
                 }
                 Section {
                     Button(action: join) {

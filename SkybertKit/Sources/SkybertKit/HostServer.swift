@@ -91,7 +91,8 @@ public final class VideoPump: Sendable {
         pacer.withLock { $0.displayed(sequence, now: MonotonicClock.now) }
     }
 
-    func requestKeyframe() { pacer.withLock { $0.requestKeyframe() } }
+    /// The next picture must stand on its own: the client lost the last, or the encoder is new.
+    public func requestKeyframe() { pacer.withLock { $0.requestKeyframe() } }
 
     func stop() {
         outgoing.finish()
@@ -121,7 +122,7 @@ public actor HostServer {
               case .hello(let hello)? = try? Wire.decode(ClientMessage.self, from: first)
         else { return }
         guard hello.version == SkybertProtocol.version else {
-            let which = hello.version < SkybertProtocol.version ? "the app on this device" : "Skybert on the Mac"
+            let which = hello.version < SkybertProtocol.version ? "the app on this device" : "Skybert on the computer"
             if let refusal = try? Wire.encode(HostMessage.refused("Update \(which) to connect.")) {
                 try? await frames.write(refusal)
             }
@@ -271,7 +272,7 @@ actor HostClient {
             displays = try await backend.displays()
         } catch {
             displays = []
-            outbox.send(.problem("The Mac can't list its displays: \(error.localizedDescription)"))
+            outbox.send(.problem("The computer can't list its displays: \(error.localizedDescription)"))
         }
         if !displays.contains(where: { $0.id == display }) { display = displays.first?.id ?? 0 }
     }
@@ -295,7 +296,7 @@ actor HostClient {
         await old?.stop()
         guard let video, let info = displays.first(where: { $0.id == display }) else { return }
         var failure: Error?
-        // The client's favourite first; not every Mac encodes every codec.
+        // The client's favourite first; not every computer encodes every codec.
         for codec in hello.codecs {
             let pump = VideoPump(display: info.id, codec: codec, settings: settings, stream: video)
             do {
@@ -315,7 +316,7 @@ actor HostClient {
             }
         }
         if let failure {
-            outbox.send(.problem("The Mac can't share its screen: \(failure.localizedDescription)"))
+            outbox.send(.problem("The computer can't share its screen: \(failure.localizedDescription)"))
         }
     }
 }

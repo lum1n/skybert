@@ -7,7 +7,7 @@ public enum ClientEvent: Sendable {
     case ended(String?)
 }
 
-/// One connection to a Mac: its control and video streams.
+/// One connection to a computer: its control and video streams.
 public final class ClientSession: Sendable {
     public typealias Dial = @Sendable (Service) async throws -> any ByteStream
 
@@ -106,7 +106,7 @@ public final class ClientSession: Sendable {
         let tasks = [
             Task { [self] in
                 while !Task.isCancelled {
-                    guard ping() else { return finish("The Mac stopped answering.") }
+                    guard ping() else { return finish("The computer stopped answering.") }
                     try? await Task.sleep(for: .seconds(1))
                 }
             },
@@ -118,7 +118,7 @@ public final class ClientSession: Sendable {
                 }
             },
             Task { [self] in
-                var reason: String? = "The Mac closed the connection."
+                var reason: String? = "The computer closed the connection."
                 do {
                     while let frame = try await control.next() {
                         guard let message = try? Wire.decode(HostMessage.self, from: frame) else { continue }

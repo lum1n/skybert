@@ -111,7 +111,7 @@ public actor AgentRegistry {
             var response = AdminResponse.failed("This version of the daemon doesn't know that request.")
             if let request = try? Wire.decode(AdminRequest.self, from: frame) {
                 response = access.isAdmin(user)
-                    ? await admin(request) : .failed("Only an administrator of this Mac can manage Skybert.")
+                    ? await admin(request) : .failed("Only an administrator of this computer can manage Skybert.")
             }
             guard let data = try? Wire.encode(response), (try? await frames.write(data)) != nil else { break }
         }

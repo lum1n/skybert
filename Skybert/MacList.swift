@@ -28,7 +28,7 @@ struct MacList: View {
                         .foregroundStyle(.primary)
                     }
                 } footer: {
-                    Text("Every device in your network is listed. Approve “\(network.deviceName)” in Skybert on a Mac to connect to it.")
+                    Text("Every device in your network is listed. Approve “\(network.deviceName)” in Skybert on a computer to connect to it.")
                 }
             }
             .overlay {
@@ -37,13 +37,13 @@ struct MacList: View {
                     case .joining: ProgressView("Joining…")
                     case .joined:
                         ContentUnavailableView(
-                            "No Macs Yet", systemImage: "desktopcomputer",
-                            description: Text("Install Skybert on a Mac and join it to the same network."))
+                            "No Computers Yet", systemImage: "desktopcomputer",
+                            description: Text("Install Skybert on a Mac or Linux computer and join it to the same network."))
                     default: EmptyView()
                     }
                 }
             }
-            .navigationTitle("Macs")
+            .navigationTitle("Computers")
             .toolbar {
                 Button("Leave Network", systemImage: "rectangle.portrait.and.arrow.right") { confirmForget = true }
             }
