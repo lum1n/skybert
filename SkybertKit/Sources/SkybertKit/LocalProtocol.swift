@@ -1,6 +1,6 @@
 import Foundation
 
-/// What runs over the daemon's Unix socket: agents, their channels, and the menu bar app.
+/// What runs over the daemon's Unix socket: agents, their channels, and the app.
 public enum LocalPaths {
     #if os(Linux)
     // One service per user, in their own directories.
@@ -35,8 +35,16 @@ public enum LocalHello: Codable, Sendable, Equatable {
     case agent(SessionKind, Permissions)
     /// An agent answering `AgentCommand.open`.
     case channel(UUID)
-    /// The menu bar app.
+    /// The app, managing the daemon.
     case admin
+    /// The app, viewing another computer in the network. After a `DialAnswer.connected`, the
+    /// connection is the stream to that computer.
+    case dial(Service, on: String)
+}
+
+public enum DialAnswer: Codable, Sendable, Equatable {
+    case connected
+    case failed(String)
 }
 
 public enum AgentCommand: Codable, Sendable, Equatable {
@@ -53,11 +61,14 @@ public enum AgentReport: Codable, Sendable, Equatable {
 public struct NetworkMember: Codable, Sendable, Equatable, Identifiable {
     public var name: String
     public var isAnchor: Bool
+    /// Whether traffic goes straight there rather than through a relay; nil when there is none.
+    public var isDirect: Bool?
     public var id: String { name }
 
-    public init(name: String, isAnchor: Bool) {
+    public init(name: String, isAnchor: Bool, isDirect: Bool? = nil) {
         self.name = name
         self.isAnchor = isAnchor
+        self.isDirect = isDirect
     }
 }
 

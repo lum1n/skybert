@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SkybertKit
+import SkybertViewer
 
 /// Talks to skybertd, which does the work whether or not this app runs.
 @MainActor @Observable
@@ -26,6 +27,9 @@ final class HostModel {
             }
         }
     }
+
+    /// Everything else in the network. It doesn't say which of them share their screen.
+    var computers: [NetworkMember] { status?.members.filter { !$0.isAnchor } ?? [] }
 
     var summary: String {
         guard isInstalled else { return "Not installed" }
@@ -173,6 +177,17 @@ final class HostModel {
             await refresh()
         }
     }
+}
+
+/// Other computers are reached through the service, as this Mac.
+extension HostModel: Connector {
+    var deviceName: String { status?.name ?? "this Mac" }
+    func dial(_ service: Service, on computer: String) async throws -> any ByteStream {
+        try await DaemonDialer().dial(service, on: computer)
+    }
+    /// The service looks after the network, also for those viewing this Mac.
+    func rejoin() async {}
+    func isDirect(to computer: String) -> Bool? { computers.first { $0.name == computer }?.isDirect }
 }
 
 /// Runs the bundled scripts as root, after the system asks for an administrator.

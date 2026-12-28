@@ -142,7 +142,47 @@ import Testing
     }
 }
 
+@Suite struct MacKeyboardTests {
+    @Test func keysSurviveTheWayThroughMacCodes() {
+        for iso in [false, true] {
+            for usage in UInt16(0)...0xFF where usage != 0x32 {
+                guard let key = KeyMap.virtualKey(for: usage, iso: iso) else { continue }
+                #expect(KeyMap.usage(forVirtualKey: key, iso: iso) == usage)
+            }
+        }
+        // The key below Escape is 50 on an American keyboard and 10 on a European one.
+        #expect(KeyMap.usage(forVirtualKey: 50) == 0x35)
+        #expect(KeyMap.usage(forVirtualKey: 10, iso: true) == 0x35)
+    }
+
+    @Test func modifiersAreToldApartAndNotLeftBehind() {
+        var held = HeldInputs()
+        #expect(held.modifierChanged(0xE1, isActive: true) == [.key(usage: 0xE1, down: true)])
+        #expect(held.modifierChanged(0xE5, isActive: true) == [.key(usage: 0xE5, down: true)])
+        #expect(held.modifierChanged(0xE1, isActive: true) == [.key(usage: 0xE1, down: false)])
+        #expect(held.modifierChanged(0xE5, isActive: false) == [.key(usage: 0xE5, down: false)])
+        // Released elsewhere: whatever is left of its kind goes too, and nothing is pressed.
+        _ = held.modifierChanged(0xE3, isActive: true)
+        #expect(held.modifierChanged(0xE7, isActive: false) == [.key(usage: 0xE3, down: false)])
+        #expect(held.keys.isEmpty)
+    }
+}
+
 @Suite struct ViewportTests {
+    @Test func theMouseKeepsThePointerUnderIt() {
+        var v = viewport()
+        v.pinch(by: 3, x: v.viewWidth / 2, y: v.viewHeight / 2)
+        for (x, y) in [(v.viewWidth / 2, v.viewHeight / 2), (v.viewWidth - 2, 3), (v.viewWidth - 2, 3), (5, v.viewHeight - 5)] {
+            v.point(x: x, y: y)
+            let shown = v.viewPoint(x: v.pointerX, y: v.pointerY)
+            #expect(abs(shown.x - x) < 0.001 && abs(shown.y - y) < 0.001)
+        }
+        // Outside the picture, the nearest place on it.
+        v.point(x: -500, y: 0)
+        v.point(x: -5000, y: 0)
+        #expect(v.pointerX == 0)
+    }
+
     private func viewport() -> Viewport {
         var v = Viewport()
         v.setView(width: 1000, height: 1000)

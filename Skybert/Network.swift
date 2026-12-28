@@ -2,12 +2,13 @@ import Foundation
 import Observation
 import Security
 import SkybertKit
+import SkybertViewer
 import Wired
 import WiredBridge
 
 /// This device's place in the wired network.
 @MainActor @Observable
-final class Network {
+final class Network: Connector {
     enum State: Equatable {
         case idle
         case joining
@@ -17,7 +18,7 @@ final class Network {
 
     struct Mac: Identifiable, Equatable {
         var name: String
-        var path: PathKind?
+        var isDirect: Bool?
         var id: String { name }
     }
 
@@ -68,10 +69,10 @@ final class Network {
         guard let node else { return }
         // Anchors only run the network; a Mac could be one, but Skybert's Macs join as members.
         macs = node.members().filter { !$0.anchor && $0.name != deviceName }.map(\.name).sorted()
-            .map { Mac(name: $0, path: node.path(node: $0)) }
+            .map { Mac(name: $0, isDirect: isDirect(to: $0)) }
     }
 
-    func path(to mac: String) -> PathKind? { node?.path(node: mac) }
+    func isDirect(to computer: String) -> Bool? { node?.path(node: computer).map { $0 == .direct } }
 
     /// Opens a stream to a Mac, joining first if needed. A failed dial can mean the node didn't
     /// survive the background, so `rejoin` starts a new one.

@@ -1,7 +1,7 @@
 import Foundation
 
 /// The daemon's side of its Unix socket: keeps track of agents, opens channels to them, points
-/// the router at the one whose session owns the console, and answers the menu bar app.
+/// the router at the one whose session owns the console, and serves the app.
 public actor AgentRegistry {
     public struct Access: Sendable {
         /// Whether a user may change the daemon's settings.
@@ -24,9 +24,12 @@ public actor AgentRegistry {
 
     public enum Failure: Error { case agentTimedOut }
 
+    public typealias Dial = @Sendable (Service, _ computer: String) async throws -> any ByteStream
+
     private let router: HostRouter
     private let access: Access
     private let admin: @Sendable (AdminRequest) async -> AdminResponse
+    private let dial: Dial
     private var agents: [Agent] = []
     private var pending: [UUID: PendingChannel] = [:]
     /// The user at the screen; 0 at the login window.
@@ -34,10 +37,13 @@ public actor AgentRegistry {
     private var activeID: UUID?
 
     public init(
-        router: HostRouter, access: Access, admin: @escaping @Sendable (AdminRequest) async -> AdminResponse
+        router: HostRouter, access: Access,
+        dial: @escaping Dial = { _, _ in throw DialError("This service can't reach other computers.") },
+        admin: @escaping @Sendable (AdminRequest) async -> AdminResponse
     ) {
         self.router = router
         self.access = access
+        self.dial = dial
         self.admin = admin
     }
 
@@ -75,6 +81,40 @@ public actor AgentRegistry {
             channel.continuation.resume(returning: stream)
         case .admin:
             await serveAdmin(stream, user: user)
+        case .dial(let service, let computer):
+            await serveDial(stream, user: user, service: service, computer: computer)
+        }
+    }
+
+    /// Joins an app's connection to a stream to another computer, until either ends.
+    private func serveDial(_ stream: any ByteStream, user: UInt32, service: Service, computer: String) async {
+        defer { stream.close() }
+        func answer(_ answer: DialAnswer) async throws {
+            try await stream.write(FrameStream.encode(Wire.encode(answer)))
+        }
+        // Other computers let in this one, not a particular user, so it takes one who may speak for it.
+        guard access.isAdmin(user) else {
+            try? await answer(.failed("Only an administrator of this computer can view others."))
+            return
+        }
+        let remote: any ByteStream
+        do {
+            remote = try await dial(service, computer)
+        } catch {
+            try? await answer(.failed(error.localizedDescription))
+            return
+        }
+        defer { remote.close() }
+        guard (try? await answer(.connected)) != nil else { return }
+        await withTaskGroup(of: Void.self) { group in
+            for (from, to) in [(stream, remote), (remote, stream)] {
+                group.addTask {
+                    while let data = try? await from.read(max: 256 * 1024), (try? await to.write(data)) != nil {}
+                    // Reads don't notice cancellation, only this.
+                    from.close()
+                    to.close()
+                }
+            }
         }
     }
 

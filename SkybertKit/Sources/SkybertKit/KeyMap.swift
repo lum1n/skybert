@@ -57,7 +57,26 @@ public enum KeyMap {
         0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
     ]
 
-    public static func virtualKey(for usage: UInt16) -> UInt16? { table[usage] }
+    /// On keyboards with the European (ISO) shape, macOS swaps the codes of the key below Escape and
+    /// the one beside the left Shift.
+    public static func virtualKey(for usage: UInt16, iso: Bool = false) -> UInt16? {
+        table[iso ? swapped(usage) : usage]
+    }
+
+    public static func usage(forVirtualKey key: UInt16, iso: Bool = false) -> UInt16? {
+        inverse[key].map { iso ? swapped($0) : $0 }
+    }
+
+    private static func swapped(_ usage: UInt16) -> UInt16 {
+        switch usage {
+        case 0x35: 0x64
+        case 0x64: 0x35
+        default: usage
+        }
+    }
+
+    /// Of two usages for the same key, the common one, which comes first.
+    private static let inverse = Dictionary(table.map { ($1, $0) }, uniquingKeysWith: min)
 
     private static let table: [UInt16: UInt16] = [
         // a-z
@@ -141,6 +160,20 @@ public struct HeldInputs: Sendable {
         case .button(let button, false, _): buttons.remove(button)
         default: break
         }
+    }
+
+    /// macOS only says that some modifier changed. `isActive` tells whether any key of its kind is
+    /// down now, which also corrects what was missed while another app had the keyboard.
+    public mutating func modifierChanged(_ usage: UInt16, isActive: Bool) -> [InputEvent] {
+        guard let kind = KeyMap.modifier(for: usage) else { return [] }
+        var events: [InputEvent] = []
+        if !isActive {
+            events = keys.filter { KeyMap.modifier(for: $0) == kind }.sorted().map { .key(usage: $0, down: false) }
+        } else {
+            events = [.key(usage: usage, down: !keys.contains(usage))]
+        }
+        events.forEach { note($0) }
+        return events
     }
 
     /// The events that release everything; ordinary keys go before modifiers.

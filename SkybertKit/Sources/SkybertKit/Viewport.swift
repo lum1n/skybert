@@ -64,6 +64,16 @@ public struct Viewport: Sendable, Equatable {
         reveal()
     }
 
+    /// Puts the pointer under a view position, as a mouse does. Near the edge of a zoomed picture
+    /// this scrolls it, and the pointer stays under the mouse.
+    public mutating func point(x: Double, y: Double) {
+        let target = remotePoint(x: x, y: y)
+        setPointer(x: target.x, y: target.y)
+        let moved = remotePoint(x: x, y: y)
+        pointerX = min(max(moved.x, 0), remoteWidth - 1)
+        pointerY = min(max(moved.y, 0), remoteHeight - 1)
+    }
+
     public func viewPoint(x: Double, y: Double) -> (x: Double, y: Double) {
         (originX + x * scale, originY + y * scale)
     }

@@ -3,6 +3,33 @@ import SkybertKit
 import SwiftUI
 
 struct MainView: View {
+    enum Pane { case computers, thisMac }
+
+    @Environment(HostModel.self) private var model
+    @State private var pane: Pane?
+
+    /// Until the user picks one: whatever there is to do first.
+    private var shown: Pane {
+        pane ?? (model.status == nil || model.status?.network == .notConfigured ? .thisMac : .computers)
+    }
+
+    var body: some View {
+        TabView(selection: Binding(get: { shown }, set: { pane = $0 })) {
+            ComputersView(showSetup: { pane = .thisMac })
+                .tabItem { Text("Computers") }
+                .tag(Pane.computers)
+            ThisMacView()
+                .tabItem { Text("This Mac") }
+                .tag(Pane.thisMac)
+        }
+        .padding()
+        .frame(width: 500)
+        .frame(minHeight: 460)
+    }
+}
+
+/// Sharing this Mac, and the network it is in.
+private struct ThisMacView: View {
     @Environment(HostModel.self) private var model
 
     var body: some View {
@@ -20,8 +47,6 @@ struct MainView: View {
         }
         .formStyle(.grouped)
         .disabled(model.busy)
-        .frame(width: 460)
-        .frame(minHeight: 420)
         .sheet(isPresented: Binding(get: { model.shownInvite != nil }, set: { if !$0 { model.shownInvite = nil } })) {
             InviteSheet(invite: model.shownInvite ?? "")
         }

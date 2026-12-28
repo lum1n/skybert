@@ -9,6 +9,7 @@ let host = ProcessInfo.processInfo.environment["SKYBERT_WIRED_HOST"] == "1"
 
 let kit = Target.Dependency.product(name: "SkybertKit", package: "SkybertKit")
 let media = Target.Dependency.product(name: "SkybertMedia", package: "SkybertMedia")
+let viewer = Target.Dependency.target(name: "SkybertViewer")
 let wired = Target.Dependency.product(name: "Wired", package: "Wired")
 
 var targets: [Target] = [
@@ -23,8 +24,9 @@ if !host {
         .target(name: "SkybertAgent", dependencies: [kit, media], path: "Host/Agent"),
         .executableTarget(
             name: "skybert-agent", dependencies: [kit, wired, "WiredBridge", "SkybertAgent"], path: "Host/skybert-agent"),
-        .executableTarget(name: "SkybertHost", dependencies: [kit], path: "Host/SkybertHost"),
-        .executableTarget(name: "Skybert", dependencies: [kit, media, wired, "WiredBridge"], path: "Skybert"),
+        .target(name: "SkybertViewer", dependencies: [kit, media], path: "Viewer"),
+        .executableTarget(name: "SkybertHost", dependencies: [kit, viewer], path: "Host/SkybertHost"),
+        .executableTarget(name: "Skybert", dependencies: [kit, viewer, wired, "WiredBridge"], path: "Skybert"),
     ]
 }
 
