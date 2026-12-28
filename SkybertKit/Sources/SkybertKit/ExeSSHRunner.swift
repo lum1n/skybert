@@ -1,10 +1,10 @@
+#if !os(iOS)
 import Foundation
-import SkybertKit
 
 /// exe.dev through the user's own ssh setup, for those who already use it: no key to approve.
-struct ExeSSHRunner: ExeRunner {
+public struct ExeSSHRunner: ExeRunner {
     /// nil unless ssh reaches an exe.dev account without asking anything.
-    static func ifSignedIn() async -> ExeSSHRunner? {
+    public static func ifSignedIn() async -> ExeSSHRunner? {
         let runner = ExeSSHRunner()
         guard let reply = try? await runner.run("ls --json"), reply.code == 0,
               (try? JSONSerialization.jsonObject(with: Data(reply.output.utf8))) is [String: Any]
@@ -12,7 +12,7 @@ struct ExeSSHRunner: ExeRunner {
         return runner
     }
 
-    func run(_ command: String) async throws -> CommandResult {
+    public func run(_ command: String) async throws -> CommandResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         // BatchMode also refuses a host ssh doesn't know yet.
@@ -49,3 +49,4 @@ struct ExeSSHRunner: ExeRunner {
         }
     }
 }
+#endif

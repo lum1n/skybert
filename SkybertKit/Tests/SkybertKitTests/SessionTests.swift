@@ -131,7 +131,7 @@ extension ClientHello {
         let watcher = Watcher(session)
         try await session.start()
         try await eventually(10) { watcher.ended != nil }
-        #expect(watcher.ended == .some("The Mac stopped answering."))
+        #expect(watcher.ended == .some("The computer stopped answering."))
     }
 }
 

@@ -1,0 +1,12 @@
+[Unit]
+Description=Skybert, remote control of this desktop
+
+# It waits for the desktop session by itself, so it can start with the user's first login.
+[Service]
+ExecStart=%h/.local/bin/skybert serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

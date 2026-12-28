@@ -28,6 +28,23 @@ if !host {
     ]
 }
 
+#if os(Linux)
+// The Linux host links wired's host library, so it is only there along with that.
+if host {
+    let backend = Target.Dependency.target(name: "SkybertLinux")
+    targets += [
+        .target(
+            name: "CSkybert", path: "Host/Linux/CSkybert",
+            cSettings: [.define("_GNU_SOURCE"), .headerSearchPath("."), .headerSearchPath("protocols")],
+            linkerSettings: ["wayland-client", "xkbcommon", "avcodec", "avutil", "swscale"].map { .linkedLibrary($0) }),
+        .target(name: "SkybertLinux", dependencies: [kit, "CSkybert"], path: "Host/Linux/Backend"),
+        .executableTarget(
+            name: "skybert", dependencies: [kit, "SkybertDaemon", backend], path: "Host/Linux/skybert"),
+        .testTarget(name: "SkybertLinuxTests", dependencies: [kit, "CSkybert", backend], path: "Host/Linux/Tests"),
+    ]
+}
+#endif
+
 let package = Package(
     name: "SkybertApps",
     platforms: [.macOS(.v14), .iOS(.v17)],
