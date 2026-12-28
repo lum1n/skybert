@@ -232,4 +232,61 @@ import WiredBridge
         }
         await vps.close()
     }
+
+    /// A Mac app that views by itself, then has the service installed, then uninstalled.
+    @Test(.timeLimit(.minutes(1))) func theServiceTakesTheAppsPlaceAndGivesItBack() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("skybert-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let vps = try await anchor(options: AnchorOptions(
+            name: "vps", bindHost: "127.0.0.1", port: 0, qadPort: 0, publicHost: "127.0.0.1", ephemeral: true))
+        let invite = vps.invite()
+        func registered() -> String? { vps.members().first { $0.name == "laptop" }?.id }
+
+        let own = directory.appendingPathComponent("app")
+        let app = try await join(options: JoinOptions(name: "laptop", invite: invite, stateDir: own.path))
+        let id = registered()
+        #expect(id != nil)
+        await app.close()
+        let key = try #require(NodeIdentity.loadKey(for: "laptop", in: own))
+
+        // Without the key, the network takes the service for someone else.
+        do {
+            let other = directory.appendingPathComponent("other").path
+            _ = try await join(options: JoinOptions(name: "laptop", invite: invite, stateDir: other))
+            Issue.record("another key got the name")
+        } catch {
+            #expect(error.localizedDescription.contains("belongs to another key"), "\(error.localizedDescription)")
+        }
+
+        let home = directory.appendingPathComponent("daemon")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let socket = home.appendingPathComponent("s").path
+        let core = try DaemonCore(directory: home, access: .init { _ in true }) { print("laptop: \($0)") }
+        let listener = try UnixListener(path: socket, mode: 0o600) { stream in Task { await core.serve(stream, user: 0) } }
+        let admin = AdminClient(path: socket)
+        guard case .failed = try await admin.request(.identity) else {
+            Issue.record("an identity before joining")
+            return
+        }
+        _ = try await admin.request(.join(name: "laptop", invite: invite, key: key))
+        try await eventually("the service joins") {
+            guard case .status(let status) = try await admin.request(.status) else { return false }
+            return status.network == .joined
+        }
+        #expect(registered() == id)
+        guard case .identity(let back) = try await admin.request(.identity) else {
+            Issue.record("no identity")
+            return
+        }
+        #expect(back.key == key && back.name == "laptop")
+        listener.close()
+        await core.stop()
+
+        let again = directory.appendingPathComponent("again")
+        try NodeIdentity.saveKey(#require(back.key), for: back.name, in: again)
+        let node = try await join(options: JoinOptions(name: back.name, invite: back.invite, stateDir: again.path))
+        #expect(registered() == id)
+        await node.close()
+        await vps.close()
+    }
 }

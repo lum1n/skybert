@@ -20,7 +20,7 @@ public actor DaemonCore {
     private let log: @Sendable (String) -> Void
 
     private var configURL: URL { directory.appendingPathComponent("config.json") }
-    private var stateDirectory: String { directory.appendingPathComponent("wired").path }
+    private var stateDirectory: URL { directory.appendingPathComponent("wired") }
 
     /// `directory` holds the config and the node's identity, and must be private to the daemon's user.
     public init(
@@ -60,13 +60,20 @@ public actor DaemonCore {
         do {
             switch request {
             case .status: break
-            case .join(let name, let invite): try await join(name: name, invite: invite)
+            case .join(let name, let invite, let key): try await join(name: name, invite: invite, key: key)
             case .leave: try await leave()
             case .setAllowed(let names): try await setAllowed(names)
             case .requestPermissions: await registry.requestPermissions()
             case .invite:
                 guard let node else { return .failed("This computer hasn't joined a network.") }
                 return .invite(node.invite())
+            case .identity:
+                guard let name = config.name, let invite = config.invite else {
+                    return .failed("This computer hasn't joined a network.")
+                }
+                return .identity(NodeIdentity(
+                    name: name, invite: node?.invite() ?? invite,
+                    key: NodeIdentity.loadKey(for: name, in: stateDirectory)))
             }
             return .status(await status())
         } catch {
@@ -100,17 +107,19 @@ public actor DaemonCore {
         let errorDescription: String?
     }
 
-    private func join(name: String, invite: String) async throws {
+    private func join(name: String, invite: String, key: Data?) async throws {
         guard NodeName.isValid(name) else {
             throw Problem(errorDescription: "Names use a-z, 0-9 and dashes, up to 63 characters.")
         }
         let invite = invite.trimmingCharacters(in: .whitespacesAndNewlines)
         guard invite.hasPrefix("wired1") else { throw Problem(errorDescription: "That isn't a wired invite.") }
+        guard key.map(NodeIdentity.isValidKey) ?? true else { throw Problem(errorDescription: "That isn't a node's key.") }
         var changed = config
         changed.name = name
         changed.invite = invite
         try save(changed)
         await disconnect()
+        if let key { try NodeIdentity.saveKey(key, for: name, in: stateDirectory) }
         connect(name: name, invite: invite)
     }
 
@@ -135,7 +144,7 @@ public actor DaemonCore {
 
     private func connect(name: String, invite: String) {
         network = .joining
-        let options = JoinOptions(name: name, invite: invite, stateDir: stateDirectory)
+        let options = JoinOptions(name: name, invite: invite, stateDir: stateDirectory.path)
         joining = Task {
             var pause = 2.0
             while !Task.isCancelled {

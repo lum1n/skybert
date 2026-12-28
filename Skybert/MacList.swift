@@ -17,7 +17,7 @@ struct MacList: View {
                     }
                 }
                 Section {
-                    ForEach(network.macs) { mac in
+                    ForEach(network.computers) { mac in
                         Button { open = RemoteSession(computer: mac.name, network: network) } label: {
                             LabeledContent {
                                 if let direct = mac.isDirect { Text(direct ? "Direct" : "Relayed") }
@@ -32,7 +32,7 @@ struct MacList: View {
                 }
             }
             .overlay {
-                if network.macs.isEmpty {
+                if network.computers.isEmpty {
                     switch network.state {
                     case .joining: ProgressView("Joining…")
                     case .joined:
