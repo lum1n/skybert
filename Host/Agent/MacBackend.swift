@@ -6,6 +6,9 @@ public final class MacBackend: HostBackend {
     public let kind: SessionKind
     private let injector: InputInjector
     private let watcher: ScreenWatcher
+    /// Reading apps' contents waits for them.
+    private let reading = DispatchQueue(label: "skybert.accessibility")
+    private let reader = ReaderBox()
 
     /// Agents in the login window run as root; in a session, as its user.
     public static var currentKind: SessionKind { getuid() == 0 ? .loginWindow : .user }
@@ -63,6 +66,29 @@ public final class MacBackend: HostBackend {
         return try await Still.capture(display, region: region, maxSide: maxSide)
     }
 
+    public func readScreen(window: Int?, find: String?) async throws -> ScreenText {
+        try await withAccessibility { try $0.read($1, window: window, find: find) }
+    }
+
+    public func act(_ action: ElementAction, on element: Int) async throws {
+        try await withAccessibility { try $0.act(action, on: element, $1) }
+    }
+
+    private func withAccessibility<T: Sendable>(
+        _ body: @escaping @Sendable (ScreenReader<Accessible>, Accessibility) throws -> T
+    ) async throws -> T {
+        guard AXIsProcessTrusted() else {
+            throw CocoaError(.featureUnsupported, userInfo: [
+                NSLocalizedDescriptionKey: "Skybert needs the Accessibility permission on the Mac.",
+            ])
+        }
+        return try await withCheckedThrowingContinuation { done in
+            reading.async { [reader] in
+                done.resume(with: Result { try body(reader.reader, Accessibility { self.input($0, display: 0) }) })
+            }
+        }
+    }
+
     public func input(_ event: InputEvent, display: UInt32) {
         // A serial queue, so events stay in order; tasks wouldn't promise that.
         DispatchQueue.main.async { [injector] in
@@ -86,6 +112,11 @@ public final class MacBackend: HostBackend {
             }
         }
     }
+}
+
+/// Only used on the queue for reading.
+private final class ReaderBox: @unchecked Sendable {
+    let reader = ScreenReader<Accessible>()
 }
 
 public enum AgentPermissions {

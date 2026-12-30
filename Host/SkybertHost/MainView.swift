@@ -202,6 +202,7 @@ private struct DevicesSection: View {
 private func title(_ right: AgentRight) -> String {
     switch right {
     case .see: "See the screen"
+    case .read: "Read windows as text"
     case .click: "Click and scroll"
     case .type: "Type"
     }
@@ -228,7 +229,7 @@ private struct AgentsSection: View {
                         if status.agentsActive?.contains(name) == true { Text("Active") }
                     }
                     if !rights.isEmpty {
-                        HStack(spacing: 16) {
+                        HStack(spacing: 12) {
                             ForEach(AgentRight.allCases, id: \.self) { right in
                                 Toggle(title(right), isOn: Binding(
                                     get: { rights.contains(right) },

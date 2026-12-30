@@ -269,8 +269,9 @@ extension ClientHello {
             (.perform([point, .pause(0), .input(.button(.left, down: true, clicks: 1))], display: 1), [.click]),
             (.perform([.input(.scroll(dx: 0, dy: 1))], display: 1), [.click]), (.perform([text], display: 1), [.type]),
             (.perform([point, shift], display: 1), [.click, .type]),
+            (.read(window: nil, find: nil), [.read]), (.act(.press, on: 1), [.click]), (.act(.setText(""), on: 1), [.type]),
         ]
-        for given in [[], [.see], [.click], [.type], [.see, .click], AgentRight.all] as [Set<AgentRight>] {
+        for given in [[], [.see], [.read], [.click], [.type], [.see, .click], AgentRight.all] as [Set<AgentRight>] {
             rights.withLock { $0 = given }
             for (request, needed) in requests {
                 mac.inputs.withLock { $0 = [] }

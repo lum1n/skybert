@@ -33,7 +33,7 @@ On Linux, `scripts/build-wired.sh` and `scripts/check.sh` compile every target a
 
 Skybert shares a Wayland session whose compositor has `ext-image-copy-capture`, `ext-data-control`, `wlr-virtual-pointer` and `virtual-keyboard`: Hyprland (tested with 0.57) and Sway from 1.11 (tested with 1.12). **GNOME and KDE don't work**; they want remote control to go through a desktop portal, which isn't built.
 
-It needs Swift, Rust, wayland, libxkbcommon, curl and FFmpeg, and `qrencode` to show the invite as a code. On Arch, those packages have the headers too.
+It needs Swift, Rust, wayland, libxkbcommon, curl, systemd and FFmpeg, at-spi2-core for agents that read windows as text, and `qrencode` to show the invite as a code. On Arch, those packages have the headers too.
 
 ```sh
 scripts/install-linux.sh   # ~/.local/bin/skybert and a systemd user service
@@ -103,9 +103,17 @@ claude mcp add skybert -- skybert mcp
 claude mcp add skybert -- "/Library/Application Support/Skybert/bin/skybert-agent" mcp
 ```
 
-The tools are `list_computers`, `screenshot` (which can zoom in), `click`, `move`, `drag`, `scroll`, `type_text` and `press_key`.
+An agent can work in two ways, and mix them:
 
-- You choose what each device's agents may do: `see` (screenshots), `click` (the pointer: moving, clicking, dragging, scrolling) and `type` (keys and text). They get all three unless you say otherwise, for example with `skybert allow --agents my-laptop --only see`; running it again replaces what was set before. Clicking with a modifier held takes `click` and `type`. The controlled computer enforces this, whatever the agent does.
+- **With text:** `read_screen` gives a window as a list of numbered buttons, fields, links and texts, from what apps tell screen readers. `press_element` and `set_text` act on those. No pictures, so it takes fewer tokens and also suits models that can't see.
+- **With pictures:** `screenshot` (which can zoom in), `click`, `move`, `drag` and `scroll`.
+
+`type_text`, `press_key` and `list_computers` go with both.
+
+Not every app can be read. On Linux, Firefox and most GTK and Qt apps can. Chromium-based browsers and Electron apps need to be started with `--force-renderer-accessibility`. Terminals and games mostly can't, and need screenshots. While any device's agents may read, Skybert keeps the session's accessibility setting on, which apps may only notice when they start; it turns it off again afterwards if it was off before.
+
+- You choose what each device's agents may do: `see` (screenshots), `read` (windows as text), `click` (the pointer, and pressing elements) and `type` (keys, text and filling in fields). They get all of them unless you say otherwise, for example with `skybert allow --agents my-laptop --only see`; running it again replaces what was set before. Clicking with a modifier held takes `click` and `type`. The controlled computer enforces this, whatever the agent does.
+- Text in password fields is left out where the app says it is one or masks it.
 - Allowing a device doesn't allow its agents, and the other way round. `skybert deny my-laptop` takes away both, and `skybert deny --agents my-laptop` stops agents at once, in the middle of what they do. `skybert status` shows whose agents were active in the last minute.
 - The permission is for a device, not for one program on it: whatever runs as you there can use it. If the device may also view the computer, that isn't limited by what its agents may do. Whether you are asked before each action is up to the agent.
 - What is on the screen reaches the agent's model, and text on it may try to mislead the agent. Agents can use a computer that you use too, and whatever you are logged in to there.

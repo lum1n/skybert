@@ -12,8 +12,20 @@ public protocol HostBackend: Sendable {
     func setClipboard(_ text: String)
     /// A picture of the display as it is now, or of `region` of it, in points. Without the pointer.
     func screenshot(of display: DisplayInfo, region: ScreenRegion?, maxSide: Int) async throws -> Screenshot
+    /// See `ScreenReader`.
+    func readScreen(window: Int?, find: String?) async throws -> ScreenText
+    func act(_ action: ElementAction, on element: Int) async throws
     /// Cursor, clipboard and display changes, until the consumer stops.
     func events() -> AsyncStream<HostEvent>
+}
+
+extension HostBackend {
+    public func readScreen(window: Int?, find: String?) async throws -> ScreenText {
+        throw DialError("That computer can't read its screen as text.")
+    }
+    public func act(_ action: ElementAction, on element: Int) async throws {
+        throw DialError("That computer can't read its screen as text.")
+    }
 }
 
 public protocol VideoSource: Sendable {

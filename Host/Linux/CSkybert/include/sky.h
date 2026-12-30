@@ -100,4 +100,56 @@ uint8_t *sky_png(const uint8_t *bgra, int stride, int width, int height, size_t 
 uint8_t *sky_picture_png(
     const sky_picture *, int x, int y, int width, int height, int output_width, int output_height, size_t *size);
 
+// MARK: Windows, as the compositor knows them.
+
+typedef struct {
+    char title[1024];
+    char app[256];
+    bool active;  // has the keyboard
+} sky_toplevel;
+
+// How many it put in `out`; -1 if the compositor doesn't tell.
+int sky_toplevels(const char *socket, sky_toplevel *out, int capacity);
+// Brings the window to the front. False if there isn't exactly one with that title.
+bool sky_toplevel_activate(const char *socket, const char *title);
+
+// MARK: Accessibility: apps' contents as they tell screen readers. Use one from one thread.
+
+typedef struct sky_accessibility sky_accessibility;
+
+// Something an app describes. Unused bytes are zero.
+typedef struct {
+    char bus[64];
+    char path[256];
+} sky_accessible;
+
+typedef struct {
+    char role[64];
+    uint64_t states;  // a bit for each AtspiStateType
+    char *name;       // may be NULL
+    // From sky_accessible_content:
+    char *text;  // may be NULL; never a password
+    double value;
+    bool has_text, has_editable_text, has_value, is_password;
+} sky_accessible_info;
+
+// Whether apps are asked to describe themselves. False if that can't be known or changed.
+bool sky_accessibility_enabled(bool *enabled);
+bool sky_accessibility_enable(bool enabled);
+
+sky_accessibility *sky_accessibility_open(char *error);
+void sky_accessibility_close(sky_accessibility *);
+// Its children are the apps, and theirs the windows.
+void sky_accessibility_root(sky_accessible *);
+// How many it put in `children`, or -1.
+int sky_accessible_children(sky_accessibility *, const sky_accessible *, sky_accessible *children, int capacity);
+// False if it is gone. Free what it points to with sky_accessible_free.
+bool sky_accessible_describe(sky_accessibility *, const sky_accessible *, sky_accessible_info *);
+// Adds the rest, which takes longer.
+void sky_accessible_content(sky_accessibility *, const sky_accessible *, sky_accessible_info *);
+void sky_accessible_free(sky_accessible_info *);
+bool sky_accessible_press(sky_accessibility *, const sky_accessible *);
+bool sky_accessible_focus(sky_accessibility *, const sky_accessible *);
+bool sky_accessible_set_text(sky_accessibility *, const sky_accessible *, const char *text);
+
 #endif
