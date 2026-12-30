@@ -10,6 +10,8 @@ public protocol HostBackend: Sendable {
     /// Applies input in the order given, on `display`.
     func input(_ event: InputEvent, display: UInt32)
     func setClipboard(_ text: String)
+    /// A picture of the display as it is now, or of `region` of it, in points. Without the pointer.
+    func screenshot(of display: DisplayInfo, region: ScreenRegion?, maxSide: Int) async throws -> Screenshot
     /// Cursor, clipboard and display changes, until the consumer stops.
     func events() -> AsyncStream<HostEvent>
 }
@@ -104,15 +106,20 @@ public final class VideoPump: Sendable {
 /// runs on its own, straight from wired.
 public actor HostServer {
     private let backend: any HostBackend
+    private let agents: AgentServer
     private var clients: [UUID: HostClient] = [:]
 
-    public init(backend: any HostBackend) { self.backend = backend }
+    public init(backend: any HostBackend) {
+        self.backend = backend
+        agents = AgentServer(backend: backend)
+    }
 
     public func serve(_ stream: any ByteStream, service: Service, peer: String) async {
         let frames = FrameStream(stream, limit: service.frameLimit)
         switch service {
         case .control: await serveControl(frames, peer: peer)
         case .video: await serveVideo(frames, peer: peer)
+        case .agent: await agents.serve(frames)
         }
         frames.close()
     }

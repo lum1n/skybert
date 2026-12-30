@@ -9,11 +9,20 @@ public enum SkybertProtocol {
 public enum Service: String, Codable, Sendable, CaseIterable {
     case control
     case video
+    /// Software agents, which are allowed separately; see `AgentRequest`.
+    case agent
+
+    /// What viewing a computer takes.
+    public static let viewing: [Service] = [.control, .video]
 
     public func target(on mac: String) -> String { "\(rawValue)@\(mac)" }
 
     public var frameLimit: Int {
-        self == .video ? FrameStream.videoLimit : FrameStream.controlLimit
+        switch self {
+        case .control: FrameStream.controlLimit
+        // Screenshots are large too.
+        case .video, .agent: FrameStream.videoLimit
+        }
     }
 }
 

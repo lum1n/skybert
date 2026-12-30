@@ -62,7 +62,8 @@ public actor DaemonCore {
             case .status: break
             case .join(let name, let invite, let key): try await join(name: name, invite: invite, key: key)
             case .leave: try await leave()
-            case .setAllowed(let names): try await setAllowed(names)
+            case .setAllowed(let names): try await change { $0.allowed = names }
+            case .setAgents(let names): try await change { $0.agents = names }
             case .requestPermissions: await registry.requestPermissions()
             case .invite:
                 guard let node else { return .failed("This computer hasn't joined a network.") }
@@ -94,7 +95,7 @@ public actor DaemonCore {
                 }
                 .sorted { $0.name < $1.name },
             allowed: config.allowed, connected: await router.connected, session: session?.kind,
-            permissions: session?.permissions)
+            permissions: session?.permissions, agents: config.agents ?? [], agentsActive: await router.agentsActive)
     }
 
     private func dial(_ service: Service, on computer: String) async throws -> any ByteStream {
@@ -128,12 +129,15 @@ public actor DaemonCore {
         await disconnect()
     }
 
-    private func setAllowed(_ names: [String]) async throws {
+    /// Changes who may connect.
+    private func change(_ edit: (inout HostConfig) -> Void) async throws {
         var changed = config
-        changed.allowed = Set(names.filter(NodeName.isValid)).sorted()
+        edit(&changed)
+        changed.allowed = Set(changed.allowed.filter(NodeName.isValid)).sorted()
+        changed.agents = changed.agents.map { Set($0.filter(NodeName.isValid)).sorted() }
         guard changed != config else { return }
         try save(changed)
-        await router.keepOnly(peers: Set(changed.allowed))
+        await router.keepOnly(peers: Set(changed.allowed), agents: Set(changed.agents ?? []))
         await listenAgain()
     }
 
@@ -203,7 +207,7 @@ public actor DaemonCore {
             // wired frees a service's name moments after its listener closes.
             for attempt in 1...50 {
                 do {
-                    let listener = try node.listen(service: service.rawValue, allow: config.allowed)
+                    let listener = try node.listen(service: service.rawValue, allow: config.allowed(for: service))
                     listeners.append(listener)
                     accepting.append(accept(listener, service: service))
                     break
@@ -221,7 +225,7 @@ public actor DaemonCore {
                 while let stream = try await listener.accept() {
                     let peer = stream.peerName()
                     // The list may have changed while this stream was on its way.
-                    guard self.config.allowed.contains(peer) else {
+                    guard self.config.allowed(for: service).contains(peer) else {
                         WiredByteStream(stream).close()
                         continue
                     }

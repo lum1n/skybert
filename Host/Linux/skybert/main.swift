@@ -13,7 +13,12 @@ let usage = """
       invite              show the code to scan on a new device
       status              show the network, its devices and who may connect
       allow DEVICE...     let devices see and control this desktop
-      deny DEVICE...      no longer let them
+      allow --agents DEVICE...
+                          let software agents on those devices do so, with: skybert mcp
+      deny DEVICE...      no longer let them, nor their agents
+      deny --agents DEVICE...
+                          no longer let their agents
+      mcp                 give an agent on this computer the others, over MCP on standard input
       leave               leave the network
       check               test capturing and encoding this desktop
       serve               run the service (normally started by systemd)
@@ -81,9 +86,12 @@ func describe(_ status: HostStatus) {
     case .failed(let why): print("Can't join: \(why)")
     }
     let present = status.members.filter { !$0.isAnchor }.map(\.name)
-    for name in Set(present + status.allowed).sorted() {
+    let agents = status.agents ?? []
+    for name in Set(present + status.allowed + agents).sorted() {
         var notes = [status.allowed.contains(name) ? "allowed" : "not allowed"]
+        if agents.contains(name) { notes.append("agents allowed") }
         if status.connected.contains(name) { notes.append("connected") }
+        if status.agentsActive?.contains(name) == true { notes.append("agent active") }
         if !present.contains(name) { notes.append("not in the network") }
         print("  \(name): \(notes.joined(separator: ", "))")
     }
@@ -166,11 +174,19 @@ func showInvite() async throws {
     }
 }
 
-func change(_ devices: [String], allow: Bool) async throws {
+func change(_ arguments: [String], allow: Bool) async throws {
+    let agentsOnly = arguments.first == "--agents"
+    let devices = agentsOnly ? Array(arguments.dropFirst()) : arguments
+    guard !devices.isEmpty else { throw Failure("Which devices?") }
     if let wrong = devices.first(where: { !NodeName.isValid($0) }) { throw Failure("“\(wrong)” isn't a device name.") }
-    let allowed = Set(try await status().allowed)
-    describe(try await status(
-        after: .setAllowed((allow ? allowed.union(devices) : allowed.subtracting(devices)).sorted())))
+    func edited(_ names: [String]) -> [String] {
+        (allow ? Set(names).union(devices) : Set(names).subtracting(devices)).sorted()
+    }
+    var now = try await status()
+    // Denying a device leaves it nothing; allowing it doesn't let in its agents.
+    if agentsOnly || !allow { now = try await status(after: .setAgents(edited(now.agents ?? []))) }
+    if !agentsOnly { now = try await status(after: .setAllowed(edited(now.allowed))) }
+    describe(now)
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -187,6 +203,7 @@ do {
     case "allow" where !rest.isEmpty: try await change(rest, allow: true)
     case "deny" where !rest.isEmpty: try await change(rest, allow: false)
     case "leave" where rest.isEmpty: describe(try await status(after: .leave))
+    case "mcp" where rest.isEmpty: await MCPServer.run()
     case "check" where rest.isEmpty:
         let (report, passed) = await Check.run()
         print(report, terminator: "")

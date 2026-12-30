@@ -11,6 +11,8 @@ import WiredBridge
 //   skybert-agent standalone NAME DEVICE...
 //                                       join wired itself (invite in WIRED_INVITE) and serve only
 //                                       this session, without the daemon; for development
+//   skybert-agent mcp                   give a software agent on this Mac the other computers in the
+//                                       network, over MCP on standard input and output
 //   skybert-agent probe [FILE]          report what this session allows
 //   skybert-agent check-permissions     exit 0 if both permissions are granted
 
@@ -66,7 +68,7 @@ func grantedInNewProcess() -> Bool {
             let node = try await Wired.join(options: JoinOptions(name: name, stateDir: state))
             log("joined as \(name), serving \(allowed.joined(separator: ", "))")
             try await withThrowingTaskGroup(of: Void.self) { group in
-                for service in Service.allCases {
+                for service in Service.viewing {
                     let listener = try node.listen(service: service.rawValue, allow: allowed)
                     group.addTask {
                         while let stream = try await listener.accept() {
@@ -86,6 +88,15 @@ func grantedInNewProcess() -> Bool {
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == "check-permissions" { exit(AgentPermissions.current.all ? 0 : 1) }
+if arguments == ["mcp"] {
+    // No `await` out here: it would make all of this one async job, and `app.run()` below would then
+    // keep the main queue from ever running anything else.
+    Task.detached {
+        await MCPServer.run()
+        exit(0)
+    }
+    dispatchMain()
+}
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
@@ -104,7 +115,7 @@ case "probe":
         exit(0)
     }
 default:
-    log("usage: skybert-agent [standalone NAME DEVICE... | probe [FILE] | check-permissions]")
+    log("usage: skybert-agent [standalone NAME DEVICE... | mcp | probe [FILE] | check-permissions]")
     exit(2)
 }
 app.run()

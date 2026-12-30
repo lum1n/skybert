@@ -96,5 +96,8 @@ void sky_encoder_close(sky_encoder *);
 
 // Premultiplied BGRA to PNG. Free the result with free().
 uint8_t *sky_png(const uint8_t *bgra, int stride, int width, int height, size_t *size);
+// Part of a captured picture as a PNG, scaled to the output size. Free the result with free().
+uint8_t *sky_picture_png(
+    const sky_picture *, int x, int y, int width, int height, int output_width, int output_height, size_t *size);
 
 #endif

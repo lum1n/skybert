@@ -6,12 +6,18 @@ public struct HostConfig: Codable, Sendable, Equatable {
     public var invite: String?
     /// Device names that may connect. Nobody until the user says so.
     public var allowed: [String]
+    /// Device names whose software agents may connect. Nil in files from before there were any.
+    public var agents: [String]?
 
-    public init(name: String? = nil, invite: String? = nil, allowed: [String] = []) {
+    public init(name: String? = nil, invite: String? = nil, allowed: [String] = [], agents: [String]? = nil) {
         self.name = name
         self.invite = invite
         self.allowed = allowed
+        self.agents = agents
     }
+
+    /// The devices that may open a service.
+    public func allowed(for service: Service) -> [String] { service == .agent ? agents ?? [] : allowed }
 
     public static func load(from url: URL) throws -> HostConfig {
         guard FileManager.default.fileExists(atPath: url.path) else { return HostConfig() }

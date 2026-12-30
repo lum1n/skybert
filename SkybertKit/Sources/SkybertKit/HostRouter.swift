@@ -44,12 +44,20 @@ public actor HostRouter {
     private var generation = 0
     private var links: [UUID: Link] = [:]
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// When each device's agents last asked for something.
+    private var agentTimes: [String: Double] = [:]
 
     public init() {}
 
     /// Names of the devices connected now.
     public var connected: [String] {
         Set(links.values.filter { $0.service == .control }.map(\.peer)).sorted()
+    }
+
+    /// Names of the devices whose software agents asked for something in the last minute: their
+    /// streams are too short to be seen.
+    public var agentsActive: [String] {
+        agentTimes.filter { MonotonicClock.now - $0.value < 60 }.map(\.key).sorted()
     }
 
     /// Another agent owns the screen now, or none does. Existing clients move over.
@@ -60,9 +68,9 @@ public actor HostRouter {
         wake()
     }
 
-    /// Drops clients whose device is no longer allowed.
-    public func keepOnly(peers: Set<String>) {
-        for link in links.values where !peers.contains(link.peer) { link.close() }
+    /// Drops clients whose device is no longer allowed: `peers` may view, `agents` may run agents.
+    public func keepOnly(peers: Set<String>, agents: Set<String> = []) {
+        for link in links.values where !(link.service == .agent ? agents : peers).contains(link.peer) { link.close() }
         wake()
     }
 
@@ -84,9 +92,21 @@ public actor HostRouter {
             link.close()
             self.wake()
         }
-        await downlink(link, hello: hello)
+        if service == .agent { await relay(hello, for: link) } else { await downlink(link, hello: hello) }
         link.close()
         uplink.cancel()
+    }
+
+    /// Passes on an agent's one request and its reply. Never twice: it may be a click.
+    private func relay(_ request: Data, for link: Link) async {
+        agentTimes[link.peer] = MonotonicClock.now
+        var reply: Data?
+        if let open = active, let backend = await connect(link, open: open, hello: request, generation: generation) {
+            reply = (try? await backend.next()) ?? (try? Wire.encode(AgentReply.failed("Someone logged in or out meanwhile.")))
+        } else {
+            reply = try? Wire.encode(AgentReply.failed("Nobody is logged in on that computer, or Skybert isn't running in their session."))
+        }
+        if let reply { try? await link.client.write(reply) }
     }
 
     private func downlink(_ link: Link, hello: Data) async {

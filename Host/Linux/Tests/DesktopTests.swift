@@ -1,7 +1,7 @@
 import Foundation
-import SkybertKit
 import Testing
 
+@testable import SkybertKit
 @testable import SkybertLinux
 
 /// A client controlling a real desktop. It types and clicks, so it only runs where
@@ -107,7 +107,7 @@ struct DesktopTests {
             """
         let window = Process()
         window.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        window.arguments = ["kitty", "--config", "NONE", "-o", "confirm_os_window_close=0", "sh", "-c", script]
+        window.arguments = ["kitty", "--config", "NONE", "-o", "confirm_os_window_close=0", "-o", "background=#204060", "sh", "-c", script]
         try window.run()
         defer { window.terminate() }
         try await eventually("the terminal opens") { FileManager.default.fileExists(atPath: received.path) }
@@ -119,7 +119,7 @@ struct DesktopTests {
         let listener = try UnixListener(path: socket, mode: 0o600) { stream in
             let task = Task {
                 guard let kind = try? await stream.read(max: 1)?.first else { return }
-                await server.serve(stream, service: kind == 0 ? .control : .video, peer: "ipad")
+                await server.serve(stream, service: Service.allCases[Int(kind)], peer: "ipad")
             }
             serving.withLock { $0.append(task) }
         }
@@ -178,6 +178,46 @@ struct DesktopTests {
         client.key(0x04, with: .shift)
         client.key(0x05, with: .control)
         try await eventually("keys arrive") { terminal().hasSuffix("A\u{02}") }
+
+        // An agent, through its tools: 1920×1080 pixels, 1280×720 points, 1568×882 in the screenshot.
+        let agent = AgentTools(client: AgentClient(status: { throw TimedOut(what: "status") }) { _ in
+            let stream = try UnixSocket.connect(to: directory.appendingPathComponent("s").path)
+            try await stream.write(Data([2]))
+            return stream
+        })
+        func picture(_ content: [JSON], _ name: String) throws -> String {
+            let data = try #require(content.last?["data"]?.string.flatMap { Data(base64Encoded: $0) })
+            let keep = ProcessInfo.processInfo.environment["SKYBERT_TEST_PICTURES"] ?? directory.path
+            try data.write(to: URL(fileURLWithPath: "\(keep)/\(codec.rawValue)-\(name).png"))
+            // Width and height from the PNG's header.
+            func number(_ at: Int) -> Int { data[at..<at + 4].reduce(0) { $0 << 8 | Int($1) } }
+            return "\(number(16))×\(number(20))"
+        }
+        let asked = MonotonicClock.now
+        let full = try await agent.call("screenshot", ["computer": "desk"])
+        print("\(codec): a screenshot takes \((MonotonicClock.now - asked) * 1000) ms")
+        #expect(try picture(full, "screenshot") == "1568×882")
+        let pixel = directory.appendingPathComponent("pixel")
+        let shot = directory.appendingPathComponent("shot")
+        try #require(full.last?["data"]?.string.flatMap { Data(base64Encoded: $0) }).write(to: shot)
+        try run("ffmpeg -v error -f image2pipe -i '\(shot.path)' -vf format=rgb24,crop=1:1:784:600 -f rawvideo '\(pixel.path)'").waitUntilExit()
+        #expect(try Data(contentsOf: pixel) == Data([0x20, 0x40, 0x60]))
+        #expect(full.first?["text"]?.string?.contains("1568×882") == true)
+        let zoomed = try await agent.call(
+            "screenshot", ["computer": "desk", "region": ["x": 0, "y": 0, "width": 392, "height": 196]])
+        #expect(try picture(zoomed, "zoomed") == "480×240")
+        // The same place as the click above, which reported the same cell.
+        let clicks = terminal().matches(of: /\e\[<0;(\d+);(\d+)M/).map { "\($0.1),\($0.2)" }
+        _ = try await agent.call("click", ["computer": "desk", "x": 784, "y": 441])
+        try await eventually("the agent's click arrives") {
+            let now = terminal().matches(of: /\e\[<0;(\d+);(\d+)M/).map { "\($0.1),\($0.2)" }
+            return now == clicks + [clicks[0]]
+        }
+        _ = try await agent.call("scroll", ["computer": "desk", "x": 784, "y": 441, "dy": 100])
+        try await eventually("the agent scrolls down") { terminal().contains(/\e\[<65;\d+;\d+M/) }
+        _ = try await agent.call("type_text", ["computer": "desk", "text": "agent på jobb"])
+        _ = try await agent.call("press_key", ["computer": "desk", "keys": "ctrl+b"])
+        try await eventually("the agent types") { terminal().hasSuffix("agent på jobb\u{02}") }
 
         // Clipboard, both ways.
         client.session.send(.clipboard("from the iPad"))

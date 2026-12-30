@@ -95,9 +95,17 @@ public struct DialError: LocalizedError, Equatable {
     public init(_ message: String) { errorDescription = message }
 
     /// Wired's refusal names services and nodes; the user needs to know what to do about it.
-    public static func explain(_ error: Error, computer: String, deviceName: String) -> String {
+    public static func explain(
+        _ error: Error, computer: String, deviceName: String, service: Service = .control
+    ) -> String {
         let text = error.localizedDescription
+        if service == .agent, "\(text) \(error)".contains("NoSuchService") {
+            return "\(computer) doesn't share its screen with agents. Skybert may be missing there, or need an update."
+        }
         guard "\(text) \(error)".contains("Denied:") else { return text }
+        if service == .agent {
+            return "Allow agents on “\(deviceName)” in Skybert on \(computer). On Linux: skybert allow --agents \(deviceName)"
+        }
         return "Allow “\(deviceName)” in Skybert on \(computer)."
     }
 }

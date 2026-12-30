@@ -278,3 +278,26 @@ done:
     av_packet_free(&packet);
     return png;
 }
+
+uint8_t *sky_picture_png(
+    const sky_picture *p, int x, int y, int width, int height, int output_width, int output_height, size_t *size) {
+    if (x < 0 || y < 0 || width < 1 || height < 1 || x + width > p->width || y + height > p->height) return NULL;
+    int stride = output_width * 4;
+    uint8_t *scaled = malloc((size_t)stride * output_height), *png = NULL;
+    struct SwsContext *scaler = sws_getContext(
+        width, height, p->format, output_width, output_height, AV_PIX_FMT_BGRA, SWS_AREA | SWS_ACCURATE_RND, NULL, NULL,
+        NULL);
+    if (scaled && scaler) {
+        // Every format we capture has four bytes per pixel.
+        const uint8_t *in[] = {p->data + (size_t)y * p->stride + (size_t)x * 4};
+        uint8_t *out[] = {scaled};
+        if (sws_scale(scaler, in, &p->stride, 0, height, out, &stride) == output_height) {
+            // The screen has no alpha, whatever the compositor left there.
+            for (size_t i = 3; i < (size_t)stride * output_height; i += 4) scaled[i] = 255;
+            png = sky_png(scaled, stride, output_width, output_height, size);
+        }
+    }
+    sws_freeContext(scaler);
+    free(scaled);
+    return png;
+}

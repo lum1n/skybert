@@ -79,5 +79,9 @@ import Testing
         #expect(DialError.explain(refused, computer: "desk", deviceName: "laptop")
             == "Allow “laptop” in Skybert on desk.")
         #expect(DialError.explain(DialError("no route"), computer: "desk", deviceName: "laptop") == "no route")
+        #expect(DialError.explain(refused, computer: "desk", deviceName: "laptop", service: .agent)
+            .hasPrefix("Allow agents on “laptop” in Skybert on desk."))
+        #expect(DialError.explain(DialError("NoSuchService: no service"), computer: "desk", deviceName: "laptop", service: .agent)
+            .contains("update"))
     }
 }
