@@ -36,7 +36,10 @@ private struct ThisMacView: View {
             if model.networkState == .notConfigured { SetupSection() } else { NetworkSection() }
             ServiceSection()
             if let status = model.status {
-                if status.network == .joined { DevicesSection(status: status) }
+                if status.network == .joined {
+                    DevicesSection(status: status)
+                    AgentsSection(status: status)
+                }
                 PermissionsSection(status: status)
             }
         }
@@ -192,6 +195,33 @@ private struct DevicesSection: View {
             Text("Devices")
         } footer: {
             Text("Devices you turn on can see and control this Mac, including the login window.")
+        }
+    }
+}
+
+/// Hidden until there are devices, and with a service too old for agents.
+private struct AgentsSection: View {
+    let status: HostStatus
+    @Environment(HostModel.self) private var model
+
+    private var names: [String] {
+        Set(status.members.filter { !$0.isAnchor }.map(\.name)).union(status.agents ?? []).sorted()
+    }
+
+    var body: some View {
+        if let agents = status.agents, !names.isEmpty {
+            Section {
+                ForEach(names, id: \.self) { name in
+                    Toggle(isOn: Binding(get: { agents.contains(name) }, set: { model.setAgents(name, $0) })) {
+                        Text(name)
+                        if status.agentsActive?.contains(name) == true { Text("Active") }
+                    }
+                }
+            } header: {
+                Text("Agents")
+            } footer: {
+                Text("AI agents on devices you turn on can see and control this Mac while someone is logged in.")
+            }
         }
     }
 }

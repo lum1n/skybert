@@ -133,6 +133,15 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["config.json"])
     }
 
+    @Test func aFileFromBeforeAgentsStillLoads() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(#"{"allowed":["ipad"],"invite":"wired1x","name":"mac"}"#.utf8).write(to: url)
+        let config = try HostConfig.load(from: url)
+        #expect(config.allowed(for: .control) == ["ipad"] && config.allowed(for: .video) == ["ipad"])
+        #expect(config.allowed(for: .agent).isEmpty)
+    }
+
     @Test func suggestsValidNames() {
         #expect(NodeName.suggestion(from: "Vegard’s iPad Pro (11\")", fallback: "x") == "vegards-ipad-pro-11")
         #expect(NodeName.suggestion(from: "Bærbar Å", fallback: "x").allSatisfy { $0.isASCII })

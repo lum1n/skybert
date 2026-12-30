@@ -9,7 +9,13 @@ import WiredBridge
 @Suite(.serialized) struct EndToEndTests {
     final class Screen: HostBackend {
         let typed = Locked<[InputEvent]>([])
-        func state() async -> SessionState { .loginWindow }
+        let kind: SessionState
+        init(kind: SessionState = .loginWindow) { self.kind = kind }
+        func state() async -> SessionState { kind }
+        func screenshot(of display: DisplayInfo, region: ScreenRegion?, maxSide: Int) async throws -> Screenshot {
+            // About as large as real ones, and larger than a control message may be.
+            Screenshot(png: Data(count: 5_000_000), width: 800, height: 600)
+        }
         func displays() async throws -> [DisplayInfo] {
             [DisplayInfo(id: 1, name: "Fake", width: 800, height: 600, scale: 1)]
         }
@@ -221,9 +227,54 @@ import WiredBridge
         try await eventually("input arrives") { screen.typed.withLock { $0 } == [.text("hello")] }
         #expect(try await status(laptop.socket)?.members.first { $0.name == "desk" }?.isDirect == true)
 
-        // Leaving the network takes the session along.
-        _ = try await AdminClient(path: laptop.socket).request(.leave)
+        // Viewing doesn't let agents in, and the other way round.
+        let client = AgentClient(path: laptop.socket)
+        #expect(try await client.computers().map(\.name) == ["desk"])
+        do {
+            _ = try await client.request(.displays, on: "desk")
+            Issue.record("the desk let in an agent nobody approved")
+        } catch {
+            #expect(error.localizedDescription.hasPrefix("Allow agents on “laptop” in Skybert on desk."), "\(error)")
+        }
+        _ = try await AdminClient(path: desk.socket).request(.setAgents(["laptop"]))
+        // The screen above is a login window, which is not for agents.
+        await #expect(throws: DialError("Nobody is logged in on that computer.")) {
+            try await client.request(.displays, on: "desk")
+        }
+        let user = Screen(kind: .user(name: "vegard"))
+        let userAgent = Task {
+            try await AgentLink(path: desk.socket, kind: .loginWindow, backend: user) {
+                Permissions(screenRecording: true, accessibility: true)
+            }.run()
+        }
+        try await eventually("the user's session takes over") {
+            (try? await client.request(.displays, on: "desk")) == .displays(try await user.displays())
+        }
+        let start = MonotonicClock.now
+        guard case .screenshot(let picture, _, _) = try await client.request(.screenshot(display: nil, region: nil, maxSide: 1568), on: "desk")
+        else { throw TimedOut(what: "screenshot") }
+        print("a 5 MB screenshot through the daemons: \((MonotonicClock.now - start) * 1000) ms")
+        #expect(picture.png.count == 5_000_000)
+        #expect(try await client.request(.perform([.input(.text("agent"))], display: 1), on: "desk") == .done)
+        #expect(user.typed.withLock { $0 } == [.text("agent")])
+        #expect(try await status(desk.socket)?.agentsActive == ["laptop"])
+        _ = try await AdminClient(path: desk.socket).request(.setAllowed([]))
         try await eventually("the session ends") { seen.ended.withLock { $0 } }
+        await #expect(throws: (any Error).self) { try await dialer.dial(.control, on: "desk") }
+        #expect(try await client.request(.displays, on: "desk") == .displays(try await user.displays()))
+        _ = try await AdminClient(path: desk.socket).request(.setAgents([]))
+        await #expect(throws: DialError.self) { try await client.request(.displays, on: "desk") }
+        userAgent.cancel()
+
+        // Leaving the network takes a session along.
+        _ = try await AdminClient(path: desk.socket).request(.setAllowed(["laptop"]))
+        let another = ClientSession(hello: ClientHello(screenWidth: 1, screenHeight: 1)) {
+            try await dialer.dial($0, on: "desk")
+        }
+        let seenAnother = Seen(another)
+        try await another.start()
+        _ = try await AdminClient(path: laptop.socket).request(.leave)
+        try await eventually("the session ends") { seenAnother.ended.withLock { $0 } }
 
         agent.cancel()
         for daemon in [desk, laptop] {

@@ -51,6 +51,18 @@ public final class LinuxBackend: HostBackend, @unchecked Sendable {
         }
     }
 
+    public func screenshot(of display: DisplayInfo, region: ScreenRegion?, maxSide: Int) async throws -> Screenshot {
+        queue.async { if let desktop = try? self.connect() { sky_desktop_wake_displays(desktop) } }
+        // It waits for the compositor, so on a thread of its own.
+        return try await withCheckedThrowingContinuation { done in
+            let thread = Thread {
+                done.resume(with: Result { try Still.capture(display, region: region, maxSide: maxSide) })
+            }
+            thread.name = "skybert.screenshot"
+            thread.start()
+        }
+    }
+
     public func input(_ event: InputEvent, display: UInt32) {
         queue.async { if let desktop = try? self.connect() { self.apply(event, display: display, to: desktop) } }
     }

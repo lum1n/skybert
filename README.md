@@ -6,7 +6,7 @@ See and control a Mac or a Linux desktop from an iPhone, an iPad or another Mac,
 
 Everything compiles and links for macOS and iOS, and the protocol, pacing, routing and access control are tested over a real wired network on Linux. **Neither app has run on Apple hardware yet: not capture, input, video decoding, the Mac viewer's window or the login window.** Start with the login window probe below.
 
-The Linux host runs: capture, encoding, input and the clipboard are tested against real Sway and Hyprland desktops, with a test client in place of the iOS app.
+The Linux host runs: capture, encoding, input and the clipboard are tested against real Sway and Hyprland desktops, with a test client in place of the iOS app. The MCP server is tested the same way, on Sway; on a Mac it is only compiled.
 
 ## Build
 
@@ -90,6 +90,27 @@ A hardware keyboard and mouse work too. “Mac” below also means a Linux compu
 - Quality: Retina, frame rate and a bandwidth limit.
 - Statistics: frame rate, bandwidth, delay, and whether the connection is direct or relayed.
 
+## Let an AI agent use your computers
+
+`skybert mcp` is an [MCP](https://modelcontextprotocol.io) server that gives an agent, such as Claude Code or Codex, the screens of your other computers: bring your own computer use. It runs next to the agent and goes through the same private network as everything else, directly or through your relay, which only sees encrypted traffic. Nothing is reachable from the internet, so agents that run at a provider, such as claude.ai's, can't use it.
+
+1. Set up Skybert on the computer the agent runs on, with the service installed. Its own desktop doesn't have to be shared.
+1. On the computer to control, allow that one's agents: `skybert allow --agents my-laptop` on Linux, or under Agents on a Mac.
+1. Add the server to the agent. For Claude Code on Linux and on a Mac:
+
+```sh
+claude mcp add skybert -- skybert mcp
+claude mcp add skybert -- "/Library/Application Support/Skybert/bin/skybert-agent" mcp
+```
+
+The tools are `list_computers`, `screenshot` (which can zoom in), `click`, `move`, `drag`, `scroll`, `type_text` and `press_key`.
+
+- Allowing a device doesn't allow its agents, and the other way round. `skybert deny my-laptop` takes away both, and `skybert deny --agents my-laptop` stops agents at once, in the middle of what they do. `skybert status` shows whose agents were active in the last minute.
+- The permission is for a device, not for one program on it: whatever runs as you there can use it. Whether you are asked before each action is up to the agent.
+- What is on the screen reaches the agent's model, and text on it may try to mislead the agent. Agents can use a computer that you use too, and whatever you are logged in to there.
+- Agents can't use a Mac's login window, but they can use a lock screen.
+- On a Mac, only its administrators can run agents that reach other computers.
+
 ## Does the login window work on this macOS?
 
 ```sh
@@ -110,7 +131,7 @@ WIRED_INVITE=wired1… skybert-agent standalone my-mac my-ipad
 
 | Path | What |
 |---|---|
-| `SkybertKit` | Protocol, frame pacing, session routing, client and host sessions. No Apple frameworks. |
+| `SkybertKit` | Protocol, frame pacing, session routing, client and host sessions, and the MCP server. No Apple frameworks. |
 | `SkybertMedia` | VideoToolbox encoder, sample buffers for the display layer. |
 | `WiredBridge`, `Wired` | wired streams as SkybertKit streams; the built wired library. |
 | `Host/skybertd`, `Host/Daemon` | Root daemon. Owns the wired node, so the Mac stays reachable across login and logout. |
@@ -121,6 +142,8 @@ WIRED_INVITE=wired1… skybert-agent standalone my-mac my-ipad
 | `Skybert` | The iOS app. |
 
 A client opens two wired streams, `control@<mac>` and `video@<mac>`. A Mac has one identity in the network: the app's own until the service is installed, which then takes over its name and key. From then on the app asks the daemon to open the streams and relay the bytes. The daemon passes whole frames to the agent whose session is on screen, and when that changes it replays the client's hello to the next agent, which starts with a keyframe.
+
+Agents use a third service, `agent@<mac>`, with an allow list of its own: one request per stream, such as a screenshot or a click, and one reply. The MCP server runs on the agent's side and asks the daemon there to open the streams.
 
 wired has no datagrams, and a finished write only means QUIC has buffered the data. So the client acknowledges each frame, and the host skips pictures *before* encoding them while acknowledgements lag (`FramePacer`).
 

@@ -196,6 +196,12 @@ final class HostModel {
         run { try await self.send(.setAllowed(names.sorted())) }
     }
 
+    func setAgents(_ name: String, _ allowed: Bool) {
+        var names = Set(status?.agents ?? [])
+        if allowed { names.insert(name) } else { names.remove(name) }
+        run { try await self.send(.setAgents(names.sorted())) }
+    }
+
     private func invite() async -> String? {
         if network.isConfigured { return network.invite() }
         do {

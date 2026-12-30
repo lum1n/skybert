@@ -241,6 +241,35 @@ extension ClientHello {
         task.cancel()
     }
 
+    @Test func agentsReachTheSessionOnScreen() async throws {
+        let daemon = try Daemon { 501 }
+        let client = AgentClient(status: { throw TimedOut() }) { [router = daemon.router] _ in
+            let (near, far) = MemoryStream.pair()
+            Task { await router.serve(far, service: .agent, peer: "laptop") }
+            return near
+        }
+        await #expect(throws: DialError("Nobody is logged in on that computer, or Skybert isn't running in their session.")) {
+            try await client.request(.displays, on: "desk")
+        }
+        let mac = FakeMac(name: "desk", kind: .user(name: "vegard"))
+        let task = Task { try await AgentLink(path: daemon.path, kind: .user, backend: mac) { Permissions(screenRecording: true, accessibility: true) }.run() }
+        await daemon.registry.setConsoleUser(501)
+        try await eventually { await daemon.registry.activeSession?.kind == .user }
+        #expect(try await client.request(.displays, on: "desk") == .displays([mac.display, mac.second]))
+        // An agent isn't someone watching.
+        #expect(await daemon.router.connected.isEmpty)
+        #expect(await daemon.router.agentsActive == ["laptop"])
+
+        // Taking the permission back stops what is under way, and viewers' doesn't count.
+        let long = [AgentStep.input(.key(usage: 0xE3, down: true))] + Array(repeating: .pause(1), count: 60) + [.input(.text("late"))]
+        let call = Task { try await client.request(.perform(long, display: 1), on: "desk") }
+        try await eventually { mac.inputs.withLock { $0.count } == 1 }
+        await daemon.router.keepOnly(peers: ["laptop"], agents: [])
+        await #expect(throws: DialError.self) { try await call.value }
+        try await eventually { mac.inputs.withLock { $0 } == [.key(usage: 0xE3, down: true), .key(usage: 0xE3, down: false)] }
+        task.cancel()
+    }
+
     @Test func onlyRootMayClaimTheLoginWindow() async throws {
         let daemon = try Daemon { 501 }
         let stream = try UnixSocket.connect(to: daemon.path)

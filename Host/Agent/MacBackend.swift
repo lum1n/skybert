@@ -44,14 +44,23 @@ public final class MacBackend: HostBackend {
     public func makeVideo(
         display: DisplayInfo, codec: VideoCodec, settings: VideoSettings, pump: VideoPump
     ) async throws -> any VideoSource {
+        try requireScreenRecording()
+        return try DisplayCapture(display: display, codec: codec, settings: settings, pump: pump) { [watcher] problem in
+            Task { @MainActor in watcher.broadcast(.problem(problem)) }
+        }
+    }
+
+    private func requireScreenRecording() throws {
         guard CGPreflightScreenCaptureAccess() else {
             throw CocoaError(.featureUnsupported, userInfo: [
                 NSLocalizedDescriptionKey: "Skybert needs the Screen Recording permission on the Mac.",
             ])
         }
-        return try DisplayCapture(display: display, codec: codec, settings: settings, pump: pump) { [watcher] problem in
-            Task { @MainActor in watcher.broadcast(.problem(problem)) }
-        }
+    }
+
+    public func screenshot(of display: DisplayInfo, region: ScreenRegion?, maxSide: Int) async throws -> Screenshot {
+        try requireScreenRecording()
+        return try await Still.capture(display, region: region, maxSide: maxSide)
     }
 
     public func input(_ event: InputEvent, display: UInt32) {
