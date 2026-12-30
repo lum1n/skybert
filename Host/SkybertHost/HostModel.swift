@@ -196,10 +196,11 @@ final class HostModel {
         run { try await self.send(.setAllowed(names.sorted())) }
     }
 
-    func setAgents(_ name: String, _ allowed: Bool) {
-        var names = Set(status?.agents ?? [])
-        if allowed { names.insert(name) } else { names.remove(name) }
-        run { try await self.send(.setAgents(names.sorted())) }
+    /// No rights: its agents can't connect.
+    func setAgents(_ name: String, _ rights: Set<AgentRight>) {
+        var agents = status?.agentRights ?? [:]
+        agents[name] = rights.isEmpty ? nil : rights
+        run { try await self.send(.setAgents(agents)) }
     }
 
     private func invite() async -> String? {

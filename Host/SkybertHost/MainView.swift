@@ -199,28 +199,49 @@ private struct DevicesSection: View {
     }
 }
 
+private func title(_ right: AgentRight) -> String {
+    switch right {
+    case .see: "See the screen"
+    case .click: "Click and scroll"
+    case .type: "Type"
+    }
+}
+
 /// Hidden until there are devices, and with a service too old for agents.
 private struct AgentsSection: View {
     let status: HostStatus
     @Environment(HostModel.self) private var model
 
     private var names: [String] {
-        Set(status.members.filter { !$0.isAnchor }.map(\.name)).union(status.agents ?? []).sorted()
+        Set(status.members.filter { !$0.isAnchor }.map(\.name)).union((status.agentRights ?? [:]).keys).sorted()
     }
 
     var body: some View {
-        if let agents = status.agents, !names.isEmpty {
+        if let agents = status.agentRights, !names.isEmpty {
             Section {
                 ForEach(names, id: \.self) { name in
-                    Toggle(isOn: Binding(get: { agents.contains(name) }, set: { model.setAgents(name, $0) })) {
+                    let rights = agents[name] ?? []
+                    Toggle(isOn: Binding(
+                        get: { !rights.isEmpty }, set: { model.setAgents(name, $0 ? AgentRight.all : []) })
+                    ) {
                         Text(name)
                         if status.agentsActive?.contains(name) == true { Text("Active") }
+                    }
+                    if !rights.isEmpty {
+                        HStack(spacing: 16) {
+                            ForEach(AgentRight.allCases, id: \.self) { right in
+                                Toggle(title(right), isOn: Binding(
+                                    get: { rights.contains(right) },
+                                    set: { model.setAgents(name, $0 ? rights.union([right]) : rights.subtracting([right])) }))
+                            }
+                        }
+                        .toggleStyle(.checkbox)
                     }
                 }
             } header: {
                 Text("Agents")
             } footer: {
-                Text("AI agents on devices you turn on can see and control this Mac while someone is logged in.")
+                Text("AI agents on devices you turn on can use this Mac while someone is logged in, as far as you let them.")
             }
         }
     }

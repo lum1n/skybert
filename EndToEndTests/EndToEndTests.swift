@@ -236,7 +236,7 @@ import WiredBridge
         } catch {
             #expect(error.localizedDescription.hasPrefix("Allow agents on “laptop” in Skybert on desk."), "\(error)")
         }
-        _ = try await AdminClient(path: desk.socket).request(.setAgents(["laptop"]))
+        _ = try await AdminClient(path: desk.socket).request(.setAgents(["laptop": AgentRight.all]))
         // The screen above is a login window, which is not for agents.
         await #expect(throws: DialError("Nobody is logged in on that computer.")) {
             try await client.request(.displays, on: "desk")
@@ -258,11 +258,17 @@ import WiredBridge
         #expect(try await client.request(.perform([.input(.text("agent"))], display: 1), on: "desk") == .done)
         #expect(user.typed.withLock { $0 } == [.text("agent")])
         #expect(try await status(desk.socket)?.agentsActive == ["laptop"])
+        _ = try await AdminClient(path: desk.socket).request(.setAgents(["laptop": [.see], "phone": []]))
+        #expect(try await status(desk.socket)?.agentRights == ["laptop": [.see]])
+        await #expect(throws: DialError.self) {
+            try await client.request(.perform([.input(.text("no"))], display: 1), on: "desk")
+        }
+        #expect(user.typed.withLock { $0 } == [.text("agent")])
         _ = try await AdminClient(path: desk.socket).request(.setAllowed([]))
         try await eventually("the session ends") { seen.ended.withLock { $0 } }
         await #expect(throws: (any Error).self) { try await dialer.dial(.control, on: "desk") }
         #expect(try await client.request(.displays, on: "desk") == .displays(try await user.displays()))
-        _ = try await AdminClient(path: desk.socket).request(.setAgents([]))
+        _ = try await AdminClient(path: desk.socket).request(.setAgents([:]))
         await #expect(throws: DialError.self) { try await client.request(.displays, on: "desk") }
         userAgent.cancel()
 
