@@ -11,6 +11,37 @@ public enum AgentRequest: Codable, Sendable, Equatable {
     case perform([AgentStep], display: UInt32)
 }
 
+/// What a device's agents may do to a computer.
+public enum AgentRight: String, Codable, Sendable, CaseIterable {
+    /// Take screenshots.
+    case see
+    /// Move the pointer, click, drag and scroll.
+    case click
+    /// Press keys, modifiers during a click included.
+    case type
+
+    public static let all = Set(allCases)
+}
+
+extension AgentRequest {
+    /// Everything that carrying this out takes.
+    public var rights: Set<AgentRight> {
+        switch self {
+        // Where to point depends on their size.
+        case .displays: []
+        case .screenshot: [.see]
+        case .perform(let steps, _):
+            Set(steps.compactMap { step in
+                switch step {
+                case .input(.pointer), .input(.button), .input(.scroll): .click
+                case .input(.key), .input(.text): .type
+                case .pause: nil
+                }
+            })
+        }
+    }
+}
+
 public enum AgentStep: Codable, Sendable, Equatable {
     case input(InputEvent)
     /// Seconds. Apps miss clicks and drags that take no time at all.

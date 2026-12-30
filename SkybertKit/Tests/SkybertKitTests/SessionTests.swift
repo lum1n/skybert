@@ -243,9 +243,10 @@ extension ClientHello {
 
     @Test func agentsReachTheSessionOnScreen() async throws {
         let daemon = try Daemon { 501 }
+        let rights = Locked(AgentRight.all)
         let client = AgentClient(status: { throw TimedOut() }) { [router = daemon.router] _ in
             let (near, far) = MemoryStream.pair()
-            Task { await router.serve(far, service: .agent, peer: "laptop") }
+            Task { await router.serve(far, service: .agent, peer: "laptop", rights: rights.withLock { $0 }) }
             return near
         }
         await #expect(throws: DialError("Nobody is logged in on that computer, or Skybert isn't running in their session.")) {
@@ -260,11 +261,36 @@ extension ClientHello {
         #expect(await daemon.router.connected.isEmpty)
         #expect(await daemon.router.agentsActive == ["laptop"])
 
-        // Taking the permission back stops what is under way, and viewers' doesn't count.
+        // Each right on its own. Nothing of a request is done if part of it isn't allowed.
+        let point = AgentStep.input(.pointer(x: 1, y: 1)), text = AgentStep.input(.text("x"))
+        let shift = AgentStep.input(.key(usage: 0xE1, down: true))
+        let requests: [(AgentRequest, Set<AgentRight>)] = [
+            (.displays, []), (.screenshot(display: nil, region: nil, maxSide: 100), [.see]),
+            (.perform([point, .pause(0), .input(.button(.left, down: true, clicks: 1))], display: 1), [.click]),
+            (.perform([.input(.scroll(dx: 0, dy: 1))], display: 1), [.click]), (.perform([text], display: 1), [.type]),
+            (.perform([point, shift], display: 1), [.click, .type]),
+        ]
+        for given in [[], [.see], [.click], [.type], [.see, .click], AgentRight.all] as [Set<AgentRight>] {
+            rights.withLock { $0 = given }
+            for (request, needed) in requests {
+                mac.inputs.withLock { $0 = [] }
+                let worked = (try? await client.request(request, on: "desk")) != nil
+                #expect(worked == needed.isSubset(of: given), "\(request) with \(given)")
+                if !worked { #expect(mac.inputs.withLock { $0 }.isEmpty) }
+            }
+        }
+        rights.withLock { $0 = [.see] }
+        await #expect(throws: DialError(
+            "The user hasn't allowed this. Agents on “laptop” may: see. This also takes: type.")
+        ) { try await client.request(.perform([text], display: 1), on: "desk") }
+        rights.withLock { $0 = AgentRight.all }
+        mac.inputs.withLock { $0 = [] }
+
+        // Taking a permission back stops what is under way, and viewers' doesn't count.
         let long = [AgentStep.input(.key(usage: 0xE3, down: true))] + Array(repeating: .pause(1), count: 60) + [.input(.text("late"))]
         let call = Task { try await client.request(.perform(long, display: 1), on: "desk") }
         try await eventually { mac.inputs.withLock { $0.count } == 1 }
-        await daemon.router.keepOnly(peers: ["laptop"], agents: [])
+        await daemon.router.keepOnly(peers: ["laptop"], agents: ["laptop": [.see, .click]])
         await #expect(throws: DialError.self) { try await call.value }
         try await eventually { mac.inputs.withLock { $0 } == [.key(usage: 0xE3, down: true), .key(usage: 0xE3, down: false)] }
         task.cancel()

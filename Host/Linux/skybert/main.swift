@@ -13,8 +13,9 @@ let usage = """
       invite              show the code to scan on a new device
       status              show the network, its devices and who may connect
       allow DEVICE...     let devices see and control this desktop
-      allow --agents DEVICE...
-                          let software agents on those devices do so, with: skybert mcp
+      allow --agents DEVICE... [--only see,click,type]
+                          let software agents on those devices do so, with: skybert mcp;
+                          with --only, no more than what it names
       deny DEVICE...      no longer let them, nor their agents
       deny --agents DEVICE...
                           no longer let their agents
@@ -86,10 +87,13 @@ func describe(_ status: HostStatus) {
     case .failed(let why): print("Can't join: \(why)")
     }
     let present = status.members.filter { !$0.isAnchor }.map(\.name)
-    let agents = status.agents ?? []
-    for name in Set(present + status.allowed + agents).sorted() {
+    let agents = status.agentRights ?? [:]
+    for name in Set(present + status.allowed + agents.keys).sorted() {
         var notes = [status.allowed.contains(name) ? "allowed" : "not allowed"]
-        if agents.contains(name) { notes.append("agents allowed") }
+        if let rights = agents[name] {
+            let names = AgentRight.allCases.filter(rights.contains).map(\.rawValue)
+            notes.append("agents may \(names.joined(separator: "+"))")
+        }
         if status.connected.contains(name) { notes.append("connected") }
         if status.agentsActive?.contains(name) == true { notes.append("agent active") }
         if !present.contains(name) { notes.append("not in the network") }
@@ -176,7 +180,16 @@ func showInvite() async throws {
 
 func change(_ arguments: [String], allow: Bool) async throws {
     let agentsOnly = arguments.first == "--agents"
-    let devices = agentsOnly ? Array(arguments.dropFirst()) : arguments
+    var devices = agentsOnly ? Array(arguments.dropFirst()) : arguments
+    var rights = AgentRight.all
+    if agentsOnly, allow, let i = devices.firstIndex(of: "--only") {
+        let names = devices[(i + 1)...].first?.split(separator: ",").map(String.init) ?? []
+        rights = Set(names.compactMap(AgentRight.init))
+        guard !names.isEmpty, rights.count == Set(names).count else {
+            throw Failure("After --only, name one or more of: see,click,type")
+        }
+        devices.removeSubrange(i...(i + 1))
+    }
     guard !devices.isEmpty else { throw Failure("Which devices?") }
     if let wrong = devices.first(where: { !NodeName.isValid($0) }) { throw Failure("“\(wrong)” isn't a device name.") }
     func edited(_ names: [String]) -> [String] {
@@ -184,7 +197,11 @@ func change(_ arguments: [String], allow: Bool) async throws {
     }
     var now = try await status()
     // Denying a device leaves it nothing; allowing it doesn't let in its agents.
-    if agentsOnly || !allow { now = try await status(after: .setAgents(edited(now.agents ?? []))) }
+    if agentsOnly || !allow {
+        var agents = now.agentRights ?? [:]
+        for device in devices { agents[device] = allow ? rights : nil }
+        now = try await status(after: .setAgents(agents))
+    }
     if !agentsOnly { now = try await status(after: .setAllowed(edited(now.allowed))) }
     describe(now)
 }

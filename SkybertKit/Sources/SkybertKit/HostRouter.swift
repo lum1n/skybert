@@ -16,12 +16,15 @@ public actor HostRouter {
         let peer: String
         let service: Service
         let client: FrameStream
+        /// For agents.
+        let rights: Set<AgentRight>
         let state = Locked(State())
 
-        init(peer: String, service: Service, client: FrameStream) {
+        init(peer: String, service: Service, client: FrameStream, rights: Set<AgentRight>) {
             self.peer = peer
             self.service = service
             self.client = client
+            self.rights = rights
         }
 
         var isClosed: Bool { state.withLock { $0.closed } }
@@ -68,15 +71,22 @@ public actor HostRouter {
         wake()
     }
 
-    /// Drops clients whose device is no longer allowed: `peers` may view, `agents` may run agents.
-    public func keepOnly(peers: Set<String>, agents: Set<String> = []) {
-        for link in links.values where !(link.service == .agent ? agents : peers).contains(link.peer) { link.close() }
+    /// Drops clients whose device is no longer allowed: `peers` may view, `agents` may do what it says.
+    public func keepOnly(peers: Set<String>, agents: [String: Set<AgentRight>] = [:]) {
+        for link in links.values {
+            let stays = link.service == .agent
+                ? agents[link.peer].map(link.rights.isSubset) ?? false : peers.contains(link.peer)
+            if !stays { link.close() }
+        }
         wake()
     }
 
-    /// Serves one client stream until it ends.
-    public func serve(_ stream: any ByteStream, service: Service, peer: String) async {
-        let link = Link(peer: peer, service: service, client: FrameStream(stream, limit: service.frameLimit))
+    /// Serves one client stream until it ends. An agent gets no further than its `rights`.
+    public func serve(
+        _ stream: any ByteStream, service: Service, peer: String, rights: Set<AgentRight> = []
+    ) async {
+        let link = Link(
+            peer: peer, service: service, client: FrameStream(stream, limit: service.frameLimit), rights: rights)
         links[link.id] = link
         defer {
             link.close()
@@ -101,12 +111,27 @@ public actor HostRouter {
     private func relay(_ request: Data, for link: Link) async {
         agentTimes[link.peer] = MonotonicClock.now
         var reply: Data?
-        if let open = active, let backend = await connect(link, open: open, hello: request, generation: generation) {
+        if let refusal = refusal(of: request, for: link) {
+            reply = try? Wire.encode(AgentReply.failed(refusal))
+        } else if let open = active, let backend = await connect(link, open: open, hello: request, generation: generation) {
             reply = (try? await backend.next()) ?? (try? Wire.encode(AgentReply.failed("Someone logged in or out meanwhile.")))
         } else {
             reply = try? Wire.encode(AgentReply.failed("Nobody is logged in on that computer, or Skybert isn't running in their session."))
         }
         if let reply { try? await link.client.write(reply) }
+    }
+
+    private func refusal(of request: Data, for link: Link) -> String? {
+        // What this can't read, it can't judge.
+        guard let request = try? Wire.decode(AgentRequest.self, from: request) else {
+            return "Skybert on that computer is too old for this. Update it."
+        }
+        let missing = request.rights.subtracting(link.rights)
+        guard !missing.isEmpty else { return nil }
+        func list(_ rights: Set<AgentRight>) -> String {
+            AgentRight.allCases.filter(rights.contains).map(\.rawValue).joined(separator: ", ")
+        }
+        return "The user hasn't allowed this. Agents on “\(link.peer)” may: \(list(link.rights)). This also takes: \(list(missing))."
     }
 
     private func downlink(_ link: Link, hello: Data) async {

@@ -105,8 +105,9 @@ claude mcp add skybert -- "/Library/Application Support/Skybert/bin/skybert-agen
 
 The tools are `list_computers`, `screenshot` (which can zoom in), `click`, `move`, `drag`, `scroll`, `type_text` and `press_key`.
 
+- You choose what each device's agents may do: `see` (screenshots), `click` (the pointer: moving, clicking, dragging, scrolling) and `type` (keys and text). They get all three unless you say otherwise, for example with `skybert allow --agents my-laptop --only see`; running it again replaces what was set before. Clicking with a modifier held takes `click` and `type`. The controlled computer enforces this, whatever the agent does.
 - Allowing a device doesn't allow its agents, and the other way round. `skybert deny my-laptop` takes away both, and `skybert deny --agents my-laptop` stops agents at once, in the middle of what they do. `skybert status` shows whose agents were active in the last minute.
-- The permission is for a device, not for one program on it: whatever runs as you there can use it. Whether you are asked before each action is up to the agent.
+- The permission is for a device, not for one program on it: whatever runs as you there can use it. If the device may also view the computer, that isn't limited by what its agents may do. Whether you are asked before each action is up to the agent.
 - What is on the screen reaches the agent's model, and text on it may try to mislead the agent. Agents can use a computer that you use too, and whatever you are logged in to there.
 - Agents can't use a Mac's login window, but they can use a lock screen.
 - On a Mac, only its administrators can run agents that reach other computers.

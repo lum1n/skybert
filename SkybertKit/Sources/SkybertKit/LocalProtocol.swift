@@ -89,14 +89,15 @@ public struct HostStatus: Codable, Sendable, Equatable {
     /// The console session's agent; nil when none is running there.
     public var session: SessionKind?
     public var permissions: Permissions?
-    /// Devices whose software agents may control this computer. Nil from a service too old for them.
-    public var agents: [String]?
+    /// What the software agents on each device may do here. Nil from a service too old for them.
+    public var agentRights: [String: Set<AgentRight>]?
     /// Those that did in the last minute.
     public var agentsActive: [String]?
 
     public init(
         name: String?, network: Network, members: [NetworkMember], allowed: [String], connected: [String],
-        session: SessionKind?, permissions: Permissions?, agents: [String]? = nil, agentsActive: [String]? = nil
+        session: SessionKind?, permissions: Permissions?, agentRights: [String: Set<AgentRight>]? = nil,
+        agentsActive: [String]? = nil
     ) {
         self.name = name
         self.network = network
@@ -105,7 +106,7 @@ public struct HostStatus: Codable, Sendable, Equatable {
         self.connected = connected
         self.session = session
         self.permissions = permissions
-        self.agents = agents
+        self.agentRights = agentRights
         self.agentsActive = agentsActive
     }
 }
@@ -116,8 +117,8 @@ public enum AdminRequest: Codable, Sendable, Equatable {
     case join(name: String, invite: String, key: Data? = nil)
     case leave
     case setAllowed([String])
-    /// The devices whose software agents may control this computer.
-    case setAgents([String])
+    /// What the software agents on each device may do here; nothing on those left out.
+    case setAgents([String: Set<AgentRight>])
     case requestPermissions
     /// The network's invite, to show a new device.
     case invite

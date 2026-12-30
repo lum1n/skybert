@@ -63,7 +63,7 @@ public actor DaemonCore {
             case .join(let name, let invite, let key): try await join(name: name, invite: invite, key: key)
             case .leave: try await leave()
             case .setAllowed(let names): try await change { $0.allowed = names }
-            case .setAgents(let names): try await change { $0.agents = names }
+            case .setAgents(let rights): try await change { $0.agentRights = rights }
             case .requestPermissions: await registry.requestPermissions()
             case .invite:
                 guard let node else { return .failed("This computer hasn't joined a network.") }
@@ -95,7 +95,7 @@ public actor DaemonCore {
                 }
                 .sorted { $0.name < $1.name },
             allowed: config.allowed, connected: await router.connected, session: session?.kind,
-            permissions: session?.permissions, agents: config.agents ?? [], agentsActive: await router.agentsActive)
+            permissions: session?.permissions, agentRights: config.agentRights ?? [:], agentsActive: await router.agentsActive)
     }
 
     private func dial(_ service: Service, on computer: String) async throws -> any ByteStream {
@@ -134,10 +134,10 @@ public actor DaemonCore {
         var changed = config
         edit(&changed)
         changed.allowed = Set(changed.allowed.filter(NodeName.isValid)).sorted()
-        changed.agents = changed.agents.map { Set($0.filter(NodeName.isValid)).sorted() }
+        changed.agentRights = changed.agentRights?.filter { NodeName.isValid($0.key) && !$0.value.isEmpty }
         guard changed != config else { return }
         try save(changed)
-        await router.keepOnly(peers: Set(changed.allowed), agents: Set(changed.agents ?? []))
+        await router.keepOnly(peers: Set(changed.allowed), agents: changed.agentRights ?? [:])
         await listenAgain()
     }
 
@@ -229,7 +229,8 @@ public actor DaemonCore {
                         WiredByteStream(stream).close()
                         continue
                     }
-                    Task { await router.serve(WiredByteStream(stream), service: service, peer: peer) }
+                    let rights = self.config.agentRights?[peer] ?? []
+                    Task { await router.serve(WiredByteStream(stream), service: service, peer: peer, rights: rights) }
                 }
             } catch {
                 self.log("accepting \(service.rawValue) failed: \(error.localizedDescription)")
