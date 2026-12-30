@@ -18,14 +18,19 @@ public actor DaemonCore {
     /// Changing who may connect means closing and reopening the services; one change at a time.
     private var relisten: Task<Void, Never>?
     private let log: @Sendable (String) -> Void
+    private let rightsChanged: @Sendable (_ granted: Set<AgentRight>) -> Void
 
     private var configURL: URL { directory.appendingPathComponent("config.json") }
     private var stateDirectory: URL { directory.appendingPathComponent("wired") }
 
+    /// `rightsChanged` hears at the start, and on changes, what the agents of any device may do.
     /// `directory` holds the config and the node's identity, and must be private to the daemon's user.
     public init(
-        directory: URL, access: AgentRegistry.Access, log: @escaping @Sendable (String) -> Void
+        directory: URL, access: AgentRegistry.Access,
+        rightsChanged: @escaping @Sendable (_ granted: Set<AgentRight>) -> Void = { _ in },
+        log: @escaping @Sendable (String) -> Void
     ) throws {
+        self.rightsChanged = rightsChanged
         self.directory = directory
         self.log = log
         config = try HostConfig.load(from: directory.appendingPathComponent("config.json"))
@@ -44,6 +49,7 @@ public actor DaemonCore {
     }
 
     public func start() {
+        rightsChanged(grantedRights)
         guard let name = config.name, let invite = config.invite else { return }
         connect(name: name, invite: invite)
     }
@@ -143,7 +149,13 @@ public actor DaemonCore {
 
     private func save(_ new: HostConfig) throws {
         try new.save(to: configURL)
+        let before = grantedRights
         config = new
+        if grantedRights != before { rightsChanged(grantedRights) }
+    }
+
+    private var grantedRights: Set<AgentRight> {
+        (config.agentRights ?? [:]).values.reduce(into: []) { $0.formUnion($1) }
     }
 
     private func connect(name: String, invite: String) {

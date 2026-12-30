@@ -38,7 +38,7 @@ if host {
         .target(
             name: "CSkybert", path: "Host/Linux/CSkybert",
             cSettings: [.define("_GNU_SOURCE"), .headerSearchPath("."), .headerSearchPath("protocols")],
-            linkerSettings: ["wayland-client", "xkbcommon", "avcodec", "avutil", "swscale"].map { .linkedLibrary($0) }),
+            linkerSettings: ["wayland-client", "xkbcommon", "avcodec", "avutil", "swscale", "systemd"].map { .linkedLibrary($0) }),
         .target(name: "SkybertLinux", dependencies: [kit, "CSkybert"], path: "Host/Linux/Backend"),
         .executableTarget(
             name: "skybert", dependencies: [kit, "SkybertDaemon", backend], path: "Host/Linux/skybert"),

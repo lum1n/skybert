@@ -79,6 +79,12 @@ final class FakeMac: HostBackend, Sendable {
     func displays() async throws -> [DisplayInfo] { [display, second] }
     func input(_ event: InputEvent, display: UInt32) { inputs.withLock { $0.append(event) } }
     func setClipboard(_ text: String) { clipboard.withLock { $0 = text } }
+    func readScreen(window: Int?, find: String?) async throws -> ScreenText {
+        ScreenText(windows: [], window: nil, elements: [], isCut: false)
+    }
+    func act(_ action: ElementAction, on element: Int) async throws {
+        inputs.withLock { $0.append(.text("\(action) \(element)")) }
+    }
     func screenshot(of display: DisplayInfo, region: ScreenRegion?, maxSide: Int) async throws -> Screenshot {
         guard let layout = ScreenshotLayout(
             display: display, pixelWidth: Int(display.width * display.scale),

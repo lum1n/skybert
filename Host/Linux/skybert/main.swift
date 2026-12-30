@@ -13,7 +13,7 @@ let usage = """
       invite              show the code to scan on a new device
       status              show the network, its devices and who may connect
       allow DEVICE...     let devices see and control this desktop
-      allow --agents DEVICE... [--only see,click,type]
+      allow --agents DEVICE... [--only see,read,click,type]
                           let software agents on those devices do so, with: skybert mcp;
                           with --only, no more than what it names
       deny DEVICE...      no longer let them, nor their agents
@@ -43,7 +43,10 @@ func serve() async throws {
         at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     // Only this user can open the socket, and it is their desktop.
     let user = getuid()
-    let core = try DaemonCore(directory: directory, access: .init { $0 == user }, log: log)
+    let core = try DaemonCore(directory: directory, access: .init { $0 == user }, rightsChanged: { granted in
+        // Apps only describe themselves while this is on, and some look only when they start.
+        AccessibilitySwitch.set(granted.contains(.read), directory: directory, log: log)
+    }, log: log)
     let listener = try UnixListener(path: LocalPaths.socket, mode: 0o600) { socket in
         guard let user = try? socket.peerUserID() else { return socket.close() }
         Task { await core.serve(socket, user: user) }
@@ -186,7 +189,7 @@ func change(_ arguments: [String], allow: Bool) async throws {
         let names = devices[(i + 1)...].first?.split(separator: ",").map(String.init) ?? []
         rights = Set(names.compactMap(AgentRight.init))
         guard !names.isEmpty, rights.count == Set(names).count else {
-            throw Failure("After --only, name one or more of: see,click,type")
+            throw Failure("After --only, name one or more of: see,read,click,type")
         }
         devices.removeSubrange(i...(i + 1))
     }

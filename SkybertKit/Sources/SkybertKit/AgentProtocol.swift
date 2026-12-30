@@ -9,15 +9,21 @@ public enum AgentRequest: Codable, Sendable, Equatable {
     case screenshot(display: UInt32?, region: ScreenRegion?, maxSide: Int)
     /// Everything still held down afterwards is let go.
     case perform([AgentStep], display: UInt32)
+    /// A window as text: the one with the keyboard, if none is named. With `find`, only what mentions it.
+    case read(window: Int?, find: String?)
+    /// On an element or window of an earlier `read`.
+    case act(ElementAction, on: Int)
 }
 
 /// What a device's agents may do to a computer.
 public enum AgentRight: String, Codable, Sendable, CaseIterable {
     /// Take screenshots.
     case see
-    /// Move the pointer, click, drag and scroll.
+    /// Read windows as text, as screen readers do.
+    case read
+    /// Move the pointer, click, drag and scroll, and press elements.
     case click
-    /// Press keys, modifiers during a click included.
+    /// Press keys, modifiers during a click included, and fill in elements.
     case type
 
     public static let all = Set(allCases)
@@ -30,6 +36,9 @@ extension AgentRequest {
         // Where to point depends on their size.
         case .displays: []
         case .screenshot: [.see]
+        case .read: [.read]
+        case .act(.press, _): [.click]
+        case .act(.setText, _): [.type]
         case .perform(let steps, _):
             Set(steps.compactMap { step in
                 switch step {
@@ -52,6 +61,7 @@ public enum AgentReply: Codable, Sendable, Equatable {
     case displays([DisplayInfo])
     /// With every display there is, to choose another.
     case screenshot(Screenshot, of: UInt32, displays: [DisplayInfo])
+    case text(ScreenText)
     case done
     case failed(String)
 }
@@ -156,6 +166,13 @@ actor AgentServer {
         if case .loginWindow = await backend.state() { return .failed("Nobody is logged in on that computer.") }
         stayConnected()
         do {
+            switch request {
+            case .read(let window, let find): return .text(try await backend.readScreen(window: window, find: find))
+            case .act(let action, let id):
+                try await backend.act(action, on: id)
+                return .done
+            case .displays, .screenshot, .perform: break
+            }
             let displays = try await backend.displays()
             func find(_ id: UInt32?) throws -> DisplayInfo {
                 guard let display = id.map({ id in displays.first { $0.id == id } }) ?? displays.first else {
@@ -164,7 +181,7 @@ actor AgentServer {
                 return display
             }
             switch request {
-            case .displays: return .displays(displays)
+            case .displays, .read, .act: return .displays(displays)
             case .screenshot(let id, let region, let maxSide):
                 let display = try find(id)
                 let picture = try await backend.screenshot(of: display, region: region, maxSide: maxSide)

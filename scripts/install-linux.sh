@@ -5,7 +5,7 @@
 #   scripts/install-linux.sh             build, install and start
 #   scripts/install-linux.sh uninstall   remove both; the network identity and settings stay
 #
-# Needs Swift, Rust, and the headers of wayland, libxkbcommon, FFmpeg and curl.
+# Needs Swift, Rust, and the headers of wayland, libxkbcommon, FFmpeg, curl and systemd.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $EUID -ne 0 ]] || { echo "run this as the user whose desktop it is, not as root" >&2; exit 1; }
@@ -20,7 +20,7 @@ if [[ "${1:-}" == uninstall ]]; then
   exit 0
 fi
 
-for library in libcurl wayland-client xkbcommon libavcodec libavutil libswscale; do
+for library in libcurl wayland-client xkbcommon libavcodec libavutil libswscale libsystemd; do
   pkg-config --exists "$library" || { echo "the development files of $library are missing" >&2; exit 1; }
 done
 [[ -f Wired/lib/libwired_swift.a ]] || WIRED_PLATFORMS=host scripts/build-wired.sh

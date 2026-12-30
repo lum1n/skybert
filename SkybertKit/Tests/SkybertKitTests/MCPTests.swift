@@ -63,7 +63,7 @@ import Testing
         try await harness.send(["jsonrpc": "2.0", "method": "notifications/initialized"])
         #expect(try await harness.ask("ping", id: "a")["result"] == [:])
         let list = try await harness.ask("tools/list")["result"]
-        #expect(list?["tools"]?.array?.count == 8)
+        #expect(list?["tools"]?.array?.count == 11)
         #expect(list?["resultType"] == nil && list?["ttlMs"] == nil)
     }
 
@@ -120,7 +120,7 @@ import Testing
         #expect(part["content"]?.array?[0]["text"]?.string?.contains("360×180, zoomed in") == true)
         harness.mac.inputs.withLock { $0 = [] }
         let moved = try await harness.call("move", ["computer": "desk", "x": 784, "y": 490, "screenshot": true])
-        #expect(moved["content"]?.array?.count == 2)
+        #expect(moved["content"]?.array?.compactMap { $0["type"]?.string } == ["text", "text", "image"])
         #expect(harness.inputs == [.pointer(x: 720, y: 450)])
 
         // Without having seen it, on a display that is shown a little smaller.

@@ -23,6 +23,11 @@ public final class LinuxBackend: HostBackend, @unchecked Sendable {
     /// Reading and writing pipes to other apps, which may take their time.
     private let pipes = DispatchQueue(label: "skybert.clipboard", attributes: .concurrent)
 
+    /// Reading apps' contents waits for them.
+    private let reading = DispatchQueue(label: "skybert.accessibility")
+    /// Only touched on `reading`.
+    private let reader = ScreenReader<Accessible>()
+
     static let clipboardLimit = 1 << 20
 
     public init() {
@@ -60,6 +65,22 @@ public final class LinuxBackend: HostBackend, @unchecked Sendable {
             }
             thread.name = "skybert.screenshot"
             thread.start()
+        }
+    }
+
+    public func readScreen(window: Int?, find: String?) async throws -> ScreenText {
+        try await withAccessibility { try self.reader.read($0, window: window, find: find) }
+    }
+
+    public func act(_ action: ElementAction, on element: Int) async throws {
+        try await withAccessibility { try self.reader.act(action, on: element, $0) }
+    }
+
+    private func withAccessibility<T: Sendable>(_ body: @escaping @Sendable (Accessibility) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { done in
+            reading.async {
+                done.resume(with: Result { try body(Accessibility { self.input($0, display: 0) }) })
+            }
         }
     }
 
